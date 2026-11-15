@@ -383,6 +383,7 @@ OBJS-$(CONFIG_KTX_MUXER)                 += ktxenc.o
 OBJS-$(CONFIG_KTX_DEMUXER)               += ktxdec.o
 OBJS-$(CONFIG_KUX_DEMUXER)               += flvdec.o
 OBJS-$(CONFIG_KWZ_DEMUXER)               += kwzdec.o
+OBJS-$(CONFIG_KWZ_MUXER)                 += kwzenc.o
 OBJS-$(CONFIG_KVAG_DEMUXER)              += kvag.o
 OBJS-$(CONFIG_KVAG_MUXER)                += kvag.o rawenc.o
 OBJS-$(CONFIG_LAF_DEMUXER)               += lafdec.o
@@ -817,7 +818,7 @@ SHLIBOBJS-$(CONFIG_MOV_MUXER)            += dca_sample_rate_tab.o mpeg4audio_sam
 SHLIBOBJS-$(CONFIG_MP3_MUXER)            += mpegaudiotabs.o
 SHLIBOBJS-$(CONFIG_MXF_MUXER)            += rangecoder_dec.o
 SHLIBOBJS-$(CONFIG_NUT_MUXER)            += mpegaudiotabs.o
-SHLIBOBJS-$(CONFIG_OGG_MUXER)            += opus_frame_duration_tab.o
+SHLIBOBJS-$(CONFIG_KWZ_MUXER)            += jpegtables.o
 SHLIBOBJS-$(CONFIG_RTPDEC)               += jpegtables.o
 SHLIBOBJS-$(CONFIG_RTP_MUXER)            += jpegtables.o \
                                             mpeg4audio_sample_rates.o
