@@ -542,3 +542,11 @@ Patches should be submitted to [Forgejo](https://code.ffmpeg.org/FFmpeg/FFmpeg/p
 See [https://ffmpeg.org/developer.html](https://ffmpeg.org/developer.html) for more information.
 
 Copyright (c) 2026 quatric
+
+
+---
+
+## Contact
+
+- Email: quatricsoftware@gmail.com
+- Discord: https://discord.gg/GDsUqK498S
