@@ -30,11 +30,11 @@
  *       16-byte header: LE32 n, LE32 total_frames, LE64 dur_us
  *       entry: LE64 frame_index, LE64 ts_us, LE64 file_offset(of a 4C32 block)
  *
- * Because the front table's entries reference absolute offsets of media sync
- * blocks, media is muxed into an in-memory dyn buffer first (offsets relative
- * to media start).  Once muxing is done the entry count n — and therefore the
- * exact front size — is known, media offsets are biased by the front size, and
- * the header + table + media are written out in order.  No seek-back needed.
+ * The front table's entries reference absolute offsets of media sync blocks.
+ * A fixed-capacity placeholder front is emitted first, then media is streamed
+ * directly to the output file.  Once muxing is done, the actual table is
+ * written over the placeholder without changing its size.  Unused entry space
+ * is zero-filled; readers honor the entry count in the table header.
  *
  * The flags-counter continuity rule and the u64 width of the seek-table
  * duration field were cross-checked against brainphreak's independent
@@ -141,9 +141,10 @@ typedef struct MOFLEXMuxContext {
     int64_t  audio_samples;     /* cumulative audio sample-frames */
     int      audio_rate;
 
-    /* --- media block-writer state (operates on m->dyn) --- */
+    /* --- media block-writer state (m->dyn is the output file) --- */
     AVIOContext *dyn;
-    int64_t  block_start;       /* dyn offset of open block, or -1 */
+    int64_t  media_base;        /* absolute output offset of the first media byte */
+    int64_t  block_start;       /* absolute output offset of open block, or -1 */
     int      counter;           /* 6-bit flags counter */
     int64_t  next_sync_us;
     int64_t  cur_sync_ts;       /* ts (µs) of the most recent 4C32 sync block; per-frame
@@ -376,18 +377,18 @@ static int open_block(AVFormatContext *s, int64_t pts, int frame_start)
      * discard the already-accumulated first half of any frame that spans into
      * the sync block.  Deferring the sync to the next frame start (at most one
      * frame ~= 33ms late vs the 1s interval) keeps frames contiguous. */
-    int do_sync = frame_start && ((off == 0) || (pts >= m->next_sync_us));
+    int do_sync = frame_start && ((off == m->media_base) || (pts >= m->next_sync_us));
 
     if (do_sync) {
         int64_t frame = m->vfr.num > 0
             ? pts * m->vfr.num / (1000000LL * m->vfr.den) : 0;
-        int ret = record_sync(m, frame, pts, off);
+        int ret = record_sync(m, frame, pts, off - m->media_base);
         if (ret < 0)
             return ret;
         m->counter = (m->counter + 1) & 0x3F;
         write_sync_header(s, m->dyn, pts);
         m->cur_sync_ts = pts;   /* per-frame endframe ts are relative to this */
-        if (off == 0)
+        if (off == m->media_base)
             m->next_sync_us = pts + SYNC_INTERVAL;
         else {
             m->next_sync_us += SYNC_INTERVAL;
@@ -477,12 +478,12 @@ static int emit_frame(AVFormatContext *s, int si, const uint8_t *data, int size,
             close_block_m(m);
         }
     }
-    return 0;
+    return m->dyn->error;
 }
 
 /* ----------------------------------------------------------------
  * Header: stream resolution + audio encoder init.  No bytes are written
- * to s->pb here — media is buffered to m->dyn and flushed in the trailer.
+ * to s->pb here — the front and media are emitted in the trailer.
  * ---------------------------------------------------------------- */
 static int moflex_write_header(AVFormatContext *s)
 {
@@ -615,9 +616,11 @@ static int moflex_write_header(AVFormatContext *s)
     m->counter      = 2;            /* retail starts the front table at 2 */
     m->next_sync_us = 1 + SYNC_INTERVAL;  /* first sync at ts=1, next at 1+1s */
 
-    int ret = avio_open_dyn_buf(&m->dyn);
-    if (ret < 0)
-        return ret;
+    if (!(s->pb->seekable & AVIO_SEEKABLE_NORMAL)) {
+        av_log(s, AV_LOG_ERROR,
+               "MOFLEX needs a seekable output file to rewrite its seek table.\n");
+        return AVERROR(EINVAL);
+    }
     return 0;
 }
 
@@ -759,8 +762,8 @@ static int moflex_write_packet(AVFormatContext *s, AVPacket *pkt)
 }
 
 /* ----------------------------------------------------------------
- * Trailer: flush audio, interleave, emit media blocks, then write the
- * front (header + seek table) followed by the media buffer.
+ * Trailer: flush audio, interleave, reserve the front, stream media blocks
+ * directly to the output, then rewrite the front through a 64-bit seek.
  * ---------------------------------------------------------------- */
 static int q_cmp(const void *a, const void *b)
 {
@@ -827,7 +830,7 @@ static int emit_front(AVFormatContext *s, AVIOContext *pb, const uint8_t *blob,
         avio_w8(pb, 0x00);
         while (avio_tell(pb) < block_start + m->block_size) avio_w8(pb, 0x00);
     }
-    return 0;
+    return pb->error;
 }
 
 static const int ima_index_table[16] = {
@@ -887,7 +890,8 @@ static int moflex_write_trailer(AVFormatContext *s)
     MOFLEXMuxContext *m = s->priv_data;
     AVIOContext *pb = s->pb;
     int ret = 0;
-    uint8_t *media = NULL, *front = NULL, *blob = NULL;
+    uint8_t *blob = NULL;
+    int64_t front_size = 0, media_end = 0;
 
     /* 1. Flush the in-muxer audio encoder. */
     if (m->aenc_inited) {
@@ -925,6 +929,41 @@ static int moflex_write_trailer(AVFormatContext *s)
             }
         }
     }
+    /* Reserve enough index space before writing media.  The first sync is
+     * unconditional; later syncs are at least one interval apart on average.
+     * One extra entry covers a sync delayed to the next frame boundary. */
+    int64_t min_pts = INT64_MAX, max_pts = INT64_MIN;
+    for (int i = 0; i < m->nq; i++) {
+        min_pts = FFMIN(min_pts, m->q[i].pts);
+        max_pts = FFMAX(max_pts, m->q[i].pts);
+    }
+    int64_t max_sp = 1;
+    if (m->nq > 0) {
+        max_sp = 2 + (max_pts - min_pts) / SYNC_INTERVAL;
+        max_sp = FFMIN(max_sp, (int64_t)m->nq);
+    }
+    if (max_sp > (INT_MAX - 16) / SEEK_ENTRY_SZ) {
+        ret = AVERROR(ERANGE);
+        goto end;
+    }
+    int blob_size = 16 + (int)max_sp * SEEK_ENTRY_SZ;
+    blob = av_mallocz(blob_size);
+    if (!blob) { ret = AVERROR(ENOMEM); goto end; }
+
+    AVRational fr = m->vfr;
+    int64_t dur_us = m->vfr.num > 0
+        ? (int64_t)m->total_frames * 1000000LL * fr.den / fr.num : 0;
+    AV_WL32(blob + 0, max_sp);
+    AV_WL32(blob + 4, m->total_frames);
+    AV_WL64(blob + 8, (uint64_t)dur_us);
+
+    ret = emit_front(s, pb, blob, blob_size);
+    if (ret < 0) goto end;
+    front_size = avio_tell(pb);
+    if (front_size < 0) { ret = front_size; goto end; }
+    m->media_base = front_size;
+    m->dyn = pb;
+
     for (int i = 0; i < m->nq; ) {
         if (m->q[i].si == m->audio_ep) {
             /* Collect consecutive audio blocks for this video-frame window. */
@@ -976,32 +1015,16 @@ static int moflex_write_trailer(AVFormatContext *s)
     }
     if (m->block_start >= 0)
         close_block_m(m);
-
-    int media_size = avio_close_dyn_buf(m->dyn, &media);
     m->dyn = NULL;
+    if (pb->error) { ret = pb->error; goto end; }
+    media_end = avio_tell(pb);
+    if (media_end < 0) { ret = media_end; goto end; }
 
-    /* 3. Build the seek-table blob (with placeholder offsets) to learn n and
-     *    the resulting front size, then bias media offsets and fill it in. */
-    AVRational fr = m->vfr;
-    int64_t dur_us = m->vfr.num > 0
-        ? (int64_t)m->total_frames * 1000000LL * fr.den / fr.num : 0;
+    /* 3. Fill the real table in the reserved blob.  Any unused entries remain
+     *    zero, and the front's byte size is unchanged. */
     int n = m->n_sp;
-    int blob_size = 16 + n * SEEK_ENTRY_SZ;
-    blob = av_mallocz(blob_size);
-    if (!blob) { ret = AVERROR(ENOMEM); goto end; }
+    if (n > max_sp) { ret = AVERROR_BUG; goto end; }
     AV_WL32(blob + 0, n);
-    AV_WL32(blob + 4, m->total_frames);
-    AV_WL64(blob + 8, (uint64_t)dur_us);   /* u64: a LE32 here truncated past ~71 min */
-
-    /* Measure front size by emitting the blob to a throwaway buffer. */
-    int64_t front_size;
-    {
-        AVIOContext *tmp;
-        ret = avio_open_dyn_buf(&tmp);
-        if (ret < 0) goto end;
-        emit_front(s, tmp, blob, blob_size);
-        uint8_t *t; front_size = avio_close_dyn_buf(tmp, &t); av_free(t);
-    }
 
     /* Fill entries: file_offset = front_size + relative media sync offset. */
     for (int i = 0; i < n; i++) {
@@ -1012,23 +1035,18 @@ static int moflex_write_trailer(AVFormatContext *s)
     }
 
     av_log(s, AV_LOG_VERBOSE,
-           "MOFLEX: %d sync points / %d frames / dur=%"PRId64"us / front=%"PRId64" media=%d\n",
-           n, m->total_frames, dur_us, front_size, media_size);
+           "MOFLEX: %d sync points / %d frames / dur=%"PRId64"us / front=%"PRId64" media=%"PRId64"\n",
+           n, m->total_frames, dur_us, front_size, media_end - front_size);
 
-    /* 4. Write front (header + table) then media. */
-    {
-        AVIOContext *fb;
-        ret = avio_open_dyn_buf(&fb);
-        if (ret < 0) goto end;
-        emit_front(s, fb, blob, blob_size);
-        int fsz = avio_close_dyn_buf(fb, &front);
-        if (fsz != front_size)
-            av_log(s, AV_LOG_WARNING,
-                   "MOFLEX front size mismatch: predicted %"PRId64" wrote %d\n",
-                   front_size, fsz);
-        avio_write(pb, front, fsz);
-    }
-    avio_write(pb, media, media_size);
+    /* 4. Replace the placeholder front, then return to the media tail. */
+    int64_t seek_ret = avio_seek(pb, 0, SEEK_SET);
+    if (seek_ret < 0) { ret = seek_ret; goto end; }
+    ret = emit_front(s, pb, blob, blob_size);
+    if (ret < 0) goto end;
+    if (avio_tell(pb) != front_size) { ret = AVERROR_BUG; goto end; }
+    seek_ret = avio_seek(pb, media_end, SEEK_SET);
+    if (seek_ret < 0) { ret = seek_ret; goto end; }
+    if (pb->error) { ret = pb->error; goto end; }
 
     if (m->super_moflex) {
         int64_t payload_off = avio_tell(pb);
@@ -1185,8 +1203,7 @@ static int moflex_write_trailer(AVFormatContext *s)
     ret = 0;
 
 end:
-    av_free(media);
-    av_free(front);
+    m->dyn = NULL;  /* never close s->pb as a dynamic buffer */
     av_free(blob);
     return ret;
 }
