@@ -92,8 +92,15 @@ ffmpeg -i input.wav -c:a pcm_s16le_planar out.bcwav
 ffmpeg -i sound.bcwav out.wav
 ```
 
-They are FFmpeg-level formats only: `encode.py` and the GUI do not list them
-among their audio targets yet, so use `ffmpeg` directly.
+`encode.py` and the GUI write them as `brwav`, `bfwav` and `bcwav` (`adpcm` or
+`pcm`, with the PCM byte order each console generation expects):
+
+```sh
+python3 encode.py bcwav adpcm input.wav
+python3 encode.py nus3bank pcm input.wav
+```
+
+NUS3BANK / NUS3AUDIO is written the same way (`nus3bank`, `adpcm` or `pcm`).
 
 Several encoders are written against a reference implementation and give
 its output exactly for the same input, which is how they are tested:
@@ -319,11 +326,18 @@ before cropping. `--quantizer` sets the H.264 CRF (default 14) and
 `--bitrate` replaces the rate on either codec. Audio is 48 kHz stereo `aac`,
 `mp2` or `none`.
 
+The player (1.12.3.4 and later) has a `track` setting that picks one of up to
+four audio tracks. `--audio2 FILE` adds tracks 1 to 3 (repeat it, one file per
+track; `--lang` and `--lang2 jpn,fra` label them), and the GUI takes the files
+in the "Audio tracks" box, separated by `;`. Extra tracks turn the parallel
+video chunking off, so the video encodes in one piece.
+
 ```sh
 python3 encode.py topos aac input.mp4
 python3 encode.py topos3d aac left.mp4 right.mp4
 python3 encode.py topos3d aac movie_sbs.mkv --stereo sbs
 python3 encode.py topos3d_mpeg2 mp2 movie_sbs.mkv --stereo sbs
+python3 encode.py topos aac movie.mkv --audio2 commentary.wav --audio2 dub.wav --lang eng --lang2 com,fra
 ```
 
 ### MIVF 3DS movie player

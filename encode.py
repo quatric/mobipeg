@@ -45,6 +45,10 @@ AUDIO_FORMATS = (
     "wii_photo_m4a",
     "3ds_sound",
     "aga",
+    "brwav",
+    "bfwav",
+    "bcwav",
+    "nus3bank",
 )
 
 # Audio codec each one is written with, keyed by the GUI's "audio" argument.
@@ -70,6 +74,12 @@ AUDIO_FORMAT_CODECS = {
     "bfstm": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
     "bcstm": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
     "bns": {"adpcm": ["-c:a", "adpcm_thp"]},
+    # Single-sample wave files (Wii / Wii U / 3DS). The PCM byte order has to
+    # match the container's: big-endian for Wii and Wii U, little for 3DS.
+    "brwav": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
+    "bfwav": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
+    "bcwav": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16le_planar"]},
+    "nus3bank": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16le"]},
     # AST's ADPCM is AFC, a different DSP-ADPCM flavour with a fixed
     # predictor table -- lower quality than adpcm_thp, but what the format
     # takes.
@@ -112,7 +122,14 @@ AUDIO_FORMAT_CODECS = {
 
 # .bcstm is read by the bfstm demuxer (same layout, different magic), so it
 # has a muxer of its own but no demuxer to name on the way back in.
-AUDIO_FORMAT_DEMUXERS = {"bcstm": "bfstm", "wii_photo_m4a": "mov", "3ds_sound": "mov"}
+AUDIO_FORMAT_DEMUXERS = {
+    "bcstm": "bfstm",
+    "wii_photo_m4a": "mov",
+    "3ds_sound": "mov",
+    "brwav": "rwav",
+    "bfwav": "fwav",
+    "bcwav": "cwav",
+}
 AUDIO_FORMAT_EXTENSIONS = {"wii_photo_m4a": "m4a", "3ds_sound": "m4a"}
 
 # Config
@@ -640,6 +657,31 @@ def topos_codec_opts(fmt, audio, bitrate, quant):
         print(f"error: {fmt} takes aac, mp2 or none for its audio, not '{audio}'")
         sys.exit(2)
     return opts, aopts
+
+
+TOPOS_MAX_TRACKS = 4  # the player's `track` setting offers 0-3
+
+
+def topos_extra_audio(parsed, first_input):
+    """(input options, map/metadata options) for --audio2 files as Topos audio
+    tracks 1-3. first_input is the index the first extra file will get."""
+    files = parsed.audio2
+    if len(files) > TOPOS_MAX_TRACKS - 1:
+        print(f"warning: Topos plays {TOPOS_MAX_TRACKS} audio tracks; extra --audio2 files ignored")
+        files = files[: TOPOS_MAX_TRACKS - 1]
+    langs = [x.strip() for x in parsed.lang2.split(",")] if parsed.lang2 else []
+    inputs, opts = [], []
+    if parsed.lang:
+        opts += ["-metadata:s:a:0", f"language={parsed.lang}"]
+    for n, path in enumerate(files, start=1):
+        if not os.path.isfile(path):
+            print(f"error: --audio2 file not found: {path}")
+            sys.exit(2)
+        inputs += ["-i", path]
+        opts += ["-map", f"{first_input + n - 1}:a:0"]
+        if n <= len(langs) and langs[n - 1]:
+            opts += [f"-metadata:s:a:{n}", f"language={langs[n - 1]}"]
+    return inputs, opts
 
 
 def resolve_output_stem(output, default_name, outdir):
@@ -1576,7 +1618,7 @@ def main():
         dest="audio2",
         action="append",
         default=[],
-        help="Super MOFLEX: extra audio track file (repeatable, up to 7: Audio Track 2..8)",
+        help="Super MOFLEX: extra audio track file (repeatable, up to 7: Audio Track 2..8). Topos: extra audio tracks 1-3 (the player's track setting)",
     )
     parser.add_argument(
         "--lang", dest="lang", default="", help="Primary audio language tag (e.g. eng)"
@@ -2193,6 +2235,10 @@ def main():
             aud_opts = (
                 [] if audio == "none" else mt.merge_af(["-map", a_sel or "0:a:0?"], af_chain)
             ) + ta
+            if parsed.audio2 and audio != "none":
+                x_in, x_opts = topos_extra_audio(parsed, 2 if dual_file else 1)
+                in_args += x_in
+                aud_opts += x_opts
             codec_opts = ["-c:v", cvc] + tv
         else:
             kf_opts = []
@@ -2223,7 +2269,7 @@ def main():
         )
         chunk_list = None
         jobs = parsed.jobs if parsed.jobs > 0 else default_jobs(fmt)
-        if topos and jobs > 1 and not extra_args:
+        if topos and jobs > 1 and not extra_args and not parsed.audio2:
             lo, hi, unit = chunk_shape(fmt)
             out_fps = output_fps(inp, fmt, fps_ovr)
             plan = plan_chunks(inp, jobs, out_fps, lo, hi, unit or 1)
@@ -3072,6 +3118,10 @@ def main():
         enc_opts.extend(tv)
         vopt_end = len(enc_opts)
         enc_opts.extend(ta)
+        if parsed.audio2 and audio != "none":
+            x_in, x_opts = topos_extra_audio(parsed, 1)
+            extra_inputs.extend(x_in)
+            enc_opts.extend(["-map", "0:v:0", "-map", a_sel or "0:a:0?"] + x_opts)
     elif fmt == "3ds_camera":
         enc_opts.extend(
             ["-qscale:v", str(vx_quant if vx_quant > 0 else 3), "-pix_fmt", "yuvj420p"]
@@ -3229,6 +3279,7 @@ def main():
             and mode == "vid"
             and jobs > 1
             and not extra_args
+            and not (fmt in TOPOS_FORMATS and extra_inputs)
             # FastAudio .mods keeps a single keyframe; chunks would add more.
             and not (fmt == "mods" and audio == "fastaudio")
         ):

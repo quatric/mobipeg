@@ -93,6 +93,8 @@ DECODER_FAMILIES = [
     ("Nintendo streams", "*.brstm *.bfstm *.bcstm"),
     ("Wii BNS / AST", "*.bns *.ast"),
     ("Wii U boot sound", "*.btsnd"),
+    ("Wii / Wii U / 3DS wave", "*.brwav *.rwav *.bfwav *.fwav *.bcwav *.cwav"),
+    ("NUS3BANK / NUS3AUDIO", "*.nus3bank *.nus3audio"),
     ("Wii / 3DS AAC audio", "*.m4a"),
 ]
 
@@ -106,6 +108,10 @@ AUDIO_ONLY_FORMATS = {
     "bns",
     "ast",
     "btsnd",
+    "brwav",
+    "bfwav",
+    "bcwav",
+    "nus3bank",
     "wii_photo_m4a",
     "3ds_sound",
     "aga",
@@ -375,6 +381,10 @@ class EncodeGUI(tk.Tk):
             "Wii banner sound .bns": "bns",
             "Wii stream .ast": "ast",
             "Wii U boot sound .btsnd": "btsnd",
+            "Wii wave .brwav": "brwav",
+            "Wii U / Switch wave .bfwav": "bfwav",
+            "3DS wave .bcwav": "bcwav",
+            "Namco NUS3BANK (Wii U / 3DS) .nus3bank": "nus3bank",
         }
         # Audio codecs each format actually supports (see encode.py):
         #  - vorbis is Wii (.mo) only
@@ -425,6 +435,10 @@ class EncodeGUI(tk.Tk):
             "bns": ["adpcm"],
             "ast": ["adpcm", "pcm"],
             "btsnd": ["pcm"],
+            "brwav": ["adpcm", "pcm"],
+            "bfwav": ["adpcm", "pcm"],
+            "bcwav": ["adpcm", "pcm"],
+            "nus3bank": ["adpcm", "pcm"],
         }
         self.enc_fmt_cb = ttk.Combobox(
             self.encode_frame,
@@ -896,6 +910,7 @@ class EncodeGUI(tk.Tk):
     }
     STEREO_FORMATS = {"moflex3d", "topos3d", "topos3d_mpeg2"}
     SUPER_FORMATS = {"moflex", "moflex3d"}
+    TOPOS_TRACK_FORMATS = {"topos", "topos3d", "topos_mpeg2", "topos3d_mpeg2"}
     NO_AUDIO_FORMATS = {"hvqm4", "gba_ads", "gba_hydrogen"}
     LEVELS = ["Simple", "Intermediate", "Advanced"]
     SPEED_CHOICES = [
@@ -1113,12 +1128,13 @@ class EncodeGUI(tk.Tk):
         sp = self.enc_super_frame
         sp.columnconfigure(1, weight=1)
         self.enc_super_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
+        chk = ttk.Checkbutton(
             sp, text="Write a Super MOFLEX trailer (second audio, subtitles, poster)",
             variable=self.enc_super_var, command=self.refresh_super_state,
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=5, pady=2)
+        )
+        chk.grid(row=0, column=0, columnspan=3, sticky="w", padx=5, pady=2)
 
-        ttk.Label(sp, text="Second audio:").grid(row=1, column=0, sticky="e", padx=5, pady=2)
+        ttk.Label(sp, text="Extra audio (; between files):").grid(row=1, column=0, sticky="e", padx=5, pady=2)
         self.enc_audio2_var = tk.StringVar(value="")
         self.enc_audio2_entry = ttk.Entry(sp, textvariable=self.enc_audio2_var)
         self.enc_audio2_entry.grid(row=1, column=1, sticky="ew", padx=5, pady=2)
@@ -1139,13 +1155,15 @@ class EncodeGUI(tk.Tk):
         self.enc_lang2_entry.pack(side="left")
         ttk.Label(langs, text=" second audio  (e.g. eng, jpn)", foreground="grey").pack(side="left")
 
-        ttk.Label(sp, text="Subtitles:").grid(row=3, column=0, sticky="ne", padx=5, pady=2)
+        sub_label = ttk.Label(sp, text="Subtitles:")
+        sub_label.grid(row=3, column=0, sticky="ne", padx=5, pady=2)
         self.enc_srt_list = PathListEditor(
             sp, "Add subtitle files", [("SubRip", "*.srt"), ("All files", "*.*")]
         )
         self.enc_srt_list.grid(row=3, column=1, columnspan=2, sticky="ew", padx=5, pady=2)
 
-        ttk.Label(sp, text="Poster:").grid(row=4, column=0, sticky="e", padx=5, pady=2)
+        poster_label = ttk.Label(sp, text="Poster:")
+        poster_label.grid(row=4, column=0, sticky="e", padx=5, pady=2)
         self.enc_poster_var = tk.StringVar(value="")
         self.enc_poster_entry = ttk.Entry(sp, textvariable=self.enc_poster_var)
         self.enc_poster_entry.grid(row=4, column=1, sticky="ew", padx=5, pady=2)
@@ -1156,6 +1174,9 @@ class EncodeGUI(tk.Tk):
             ),
         )
         self.enc_poster_btn.grid(row=4, column=2, padx=5, pady=2)
+        # Rows only Super MOFLEX uses; Topos shares the frame for its tracks.
+        self.enc_super_only = [chk, sub_label, self.enc_srt_list, poster_label,
+                               self.enc_poster_entry, self.enc_poster_btn]
 
         # --- more MobiClip tuning, inside the existing Advanced frame ---
         af = self.enc_adv_frame
@@ -1258,13 +1279,29 @@ class EncodeGUI(tk.Tk):
              fmt in self.JOBS_FORMATS)
         out_any = (fmt in self.MOBI_SIZE_FORMATS) or (not audio_only) or (fmt in self.JOBS_FORMATS)
         self.enc_out_frame.grid() if out_any else self.enc_out_frame.grid_remove()
-        self.enc_super_frame.grid() if fmt in self.SUPER_FORMATS else self.enc_super_frame.grid_remove()
+        self.refresh_track_frame(fmt)
         self.enc_src_frame.grid()
         for w in self.enc_ffargs_widgets:
             w.grid()
         self.apply_level_gates()
         self.pin_encode_columns()
         self.update_size_estimate()
+
+    def refresh_track_frame(self, fmt):
+        topos = fmt in self.TOPOS_TRACK_FORMATS
+        if not topos and fmt not in self.SUPER_FORMATS:
+            self.enc_super_frame.grid_remove()
+            return
+        self.enc_super_frame.config(text="Audio tracks" if topos else "Super MOFLEX")
+        self.enc_super_frame.grid()
+        for w in self.enc_super_only:
+            w.grid_remove() if topos else w.grid()
+        if topos:  # the player's track setting offers 0-3: three extra files
+            for w in (self.enc_audio2_entry, self.enc_audio2_btn, self.enc_lang_entry,
+                      self.enc_lang2_entry):
+                w.config(state="normal")
+        else:
+            self.refresh_super_state()
 
     def refresh_super_state(self):
         on = self.enc_super_var.get()
@@ -1400,6 +1437,14 @@ class EncodeGUI(tk.Tk):
             jobs = self.enc_jobs_var.get().strip()
             if jobs and jobs != "0":
                 cmd.extend(["--jobs", jobs])
+        if fmt in self.TOPOS_TRACK_FORMATS and self.enc_audio_var.get() != "none":
+            for a2 in self.enc_audio2_var.get().split(";")[:3]:
+                if a2.strip():
+                    cmd.extend(["--audio2", a2.strip()])
+            for key, flag in (("lang", "--lang"), ("lang2", "--lang2")):
+                v = self.persist_vars[key].get().strip()
+                if v:
+                    cmd.extend([flag, v])
         if fmt in self.SUPER_FORMATS and self.enc_super_var.get():
             cmd.append("--super")
             # several extra tracks: separate the files with ';'
