@@ -14,7 +14,8 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | — | ✅ |
 | Flipnote Studio | `.ppm` | Nintendo DS / DSi | ✅ | ✅ |
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
-| GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | — | ✅ |
+| AGV1 | `.agv` | Game Boy Advance (EZ-Flash GBA Video Studio player) | ✅ | ✅ |
+| GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | — | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | — | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | — | ✅ |
@@ -102,6 +103,24 @@ its output exactly for the same input, which is how they are tested:
 | MOFLEX FastAudio | [MoflexTool](https://github.com/koori0831/MoflexTool) | every audio packet |
 | MOFLEX IMA ADPCM | MoflexTool | every sample code |
 | Flipnote Studio 3D `.kwz` layers | notes saved by Flipnote Studio 3D | the compressed data of a layer that stands alone or skips unchanged tiles in runs, for the same layer contents |
+| AGV1 `.agv` container | [GBA Video Studio](https://gbavideo.github.io) (`agv_batch_encode.py`) | the header, frame table, audio padding and end marker |
+
+AGV1 is the stream the EZ-Flash GBA Video Studio players of
+[gbavideo.github.io](https://gbavideo.github.io) play from an SD card:
+240x160 video in 4x4 cells of one, two or four BGR555 colours, and signed
+8-bit mono PCM. `-b:v` gives frames a byte budget (keyframes get the larger
+share, as the Studio's encoder splits it); `-skip_threshold`,
+`-solid_threshold` and `-mode2_threshold` tune the cell choices.
+
+```sh
+python3 encode.py agv pcm input.mp4
+ffmpeg -i input.mp4 -vf scale=240:160,fps=24 -c:v agv -g 24 -c:a pcm_s8 -ac 1 -ar 21024 out.agv
+```
+
+A Super MOFLEX holds up to seven extra audio tracks (`--audio2` is
+repeatable, `--lang2 jpn,com` labels them) and keeps `.ass`/`.ssa`
+subtitles as ASS, which newer players render, as
+[Moflex Studio](https://github.com/brainphreak/moflex-studio) writes them.
 
 Both Flipnote formats are written as well as read. `.ppm` notes are 256x192,
 1-bit and signed with the DSi application's key. `.kwz` notes are 320x240 in
