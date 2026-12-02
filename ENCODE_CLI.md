@@ -66,6 +66,8 @@ Audio-only outputs (no `input2`, `--scale`/`--keyframes`/etc. don't apply):
 | `bns` | Wii banner sound |
 | `ast` | GameCube/Wii AFC ADPCM or PCM |
 | `btsnd` | Wii U boot sound (fixed 48 kHz stereo PCM) |
+| `brwav`, `bfwav`, `bcwav` | Wii / Wii U-Switch / 3DS single-sample wave, ADPCM or PCM |
+| `nus3bank` | Namco NUS3BANK / NUS3AUDIO (Wii U / 3DS), ADPCM or PCM |
 | `wii_photo_m4a` | Wii Photo Channel 1.1 AAC-LC |
 | `3ds_sound` | Nintendo 3DS Sound AAC-LC |
 | `aga` | gbavideo `.aga` for the EZ-Flash GBA audio player: 16384 Hz 8-bit PCM, black cover |
@@ -103,6 +105,7 @@ special to pass, just point it at the file.
 | `hvqm4`, `gba_ads`, `gba_hydrogen` | `none` (no audio support yet) |
 | `dsp`, `bns` | `adpcm` (the container's only option — no `none`) |
 | `brstm`, `bfstm`, `bcstm`, `ast` | `adpcm`, `pcm` |
+| `brwav`, `bfwav`, `bcwav`, `nus3bank` | `adpcm`, `pcm` |
 | `btsnd` | `pcm` |
 
 ## Common options
@@ -126,6 +129,7 @@ special to pass, just point it at the file.
 | `--list-audio-tracks` | Print the input's audio tracks, numbered for `--audio-track`, and exit. |
 | `--audio-track N` | Encode track `N` (0-based) instead of the container's default. Errors if the input has fewer tracks. |
 | `--audio-offset-ms N` | Shift the audio against the video: positive delays it, negative starts it earlier. |
+| `--audio2 FILE` | Extra audio track, repeatable: Super MOFLEX takes up to 7, Topos up to 3 (tracks 1-3 of its `track` setting). `--lang` labels the first audio and `--lang2 jpn,fra` the extra ones. Topos with extra tracks encodes the video in one piece. |
 | `--normalize-audio` | Measure the chosen track and raise a quiet one so its peak reaches -1 dBFS (at most +24 dB; loud audio is never turned down). Adjusts peak level, not perceived loudness; adds an analysis pass. |
 
 The offset and gain are applied through an `-af` chain, so a format's own audio
