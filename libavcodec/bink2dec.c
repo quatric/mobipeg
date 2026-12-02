@@ -1044,7 +1044,7 @@ typedef struct Bink2Context {
     int num_slices;
     int slice_h[MAX_SLICES];
     int bw, bh;
-    int w16, h16;           ///< picture size rounded up to 16, as the reference stores it
+    int w16, h16;           ///< picture size as the reference stores it: whole macroblocks across, rounded up to 16 down
     uint8_t *planes[2][4];  ///< current and reference Y, U, V, A
     ptrdiff_t stride[4];
     int plane_h[4];
@@ -1269,7 +1269,7 @@ static int decode_flags(GetBitContext *gb, uint8_t *dst, int max, int nbits)
 
 /* The reference decoder keeps a motion vector as the position it reads
  * from, in half pixels, and clamps that to where a 16x16 block can be
- * read: whole-pixel positions to the picture rounded up to 16, half-pixel
+ * read: whole-pixel positions to the stored picture (w16, h16), half-pixel
  * ones to leave room for the filter taps, more tightly in frames without
  * 0x20000. A half-pixel position clamped to an even value is read as a
  * whole pixel. */
@@ -1310,12 +1310,14 @@ static int mc_block(Bink2Context *c, int bx, int by, MV mv, int blk_no, int do_a
     return 0;
 }
 
-/* The reference decoder only stores the picture rounded up to 16 luma
- * pixels. In frames with 0x40000 it reconstructs in place, so the rest of
- * the last macroblock row and column is never written, and the DCs it later
- * takes from the picture there read blank memory: model that as zero.
- * Other frames are reconstructed a whole macroblock at a time, and those
- * DCs see the decoded pixels. */
+/* The reference decoder stores the picture in whole macroblocks across
+ * but only rounded up to 16 luma pixels down (w16, h16; the counts of
+ * column and row edge flags in the bitstream say so). In frames with
+ * 0x40000 it reconstructs in place, so whatever of the last macroblock row
+ * lies below that is never written, and the DCs it later takes from the
+ * picture there read blank memory: model that as zero. Other frames are
+ * reconstructed a whole macroblock at a time, and those DCs see the decoded
+ * pixels. */
 static void clear_hidden(Bink2Context *c, int bx, int by, int do_alpha)
 {
     int w16 = c->w16, h16 = c->h16;
@@ -1845,8 +1847,14 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
         if (!(c->frame_flags & 0x8000) &&
             (ret = decode_flags(&gb, c->row_flags, c->bh * 4, ((h + 15) >> 4) * 2 - 1)) < 0)
             goto fail;
+        /* Column flags cover the width rounded up to whole 32-pixel
+         * macroblocks (two per 16 pixels), unlike the row flags, which
+         * cover the height rounded up to 16: the two counts differ when
+         * the last macroblock column shows 16 pixels or fewer (720 or
+         * 1635 wide), and reading the shorter count shifts every later bit
+         * of the frame's first slice. */
         if (!(c->frame_flags & 0x4000) &&
-            (ret = decode_flags(&gb, c->col_flags, c->bw * 4, ((w + 15) >> 4) * 2 - 1)) < 0)
+            (ret = decode_flags(&gb, c->col_flags, c->bw * 4, c->bw * 4 - 1)) < 0)
             goto fail;
     }
 
@@ -1879,9 +1887,9 @@ static int bink2_decode_frame(AVCodecContext *avctx, AVFrame *frame,
             bink2_smooth_dc_plane(c->planes[c->cur][p], c->stride[p], c->info[p],
                                   c->info_w[p], c->info_h[p], (c->frame_flags & 0xFF) * 8,
                                   c->frame_flags & 0x2000 ? bink2_smooth_dc_block : smooth_dc_block_old);
-        /* the reference keeps the picture rounded up to 16 luma pixels */
+        /* over the picture as the reference stores it (w16, h16) */
         for (int p = 0; p < nplanes; p++) {
-            int chroma = p == 1 || p == 2, w16 = FFALIGN(w, 16), h16 = FFALIGN(h, 16);
+            int chroma = p == 1 || p == 2, w16 = c->w16, h16 = c->h16;
             deblock_plane(c, p, chroma ? 2 : 1, chroma ? w16 >> 1 : w16, chroma ? h16 >> 1 : h16);
         }
     }
@@ -1953,7 +1961,7 @@ static av_cold int bink2_decode_init(AVCodecContext *avctx)
 
     c->bw = (w + 31) >> 5;
     c->bh = (h + 31) >> 5;
-    c->w16 = FFALIGN(w, 16);
+    c->w16 = FFALIGN(w, 32);
     c->h16 = FFALIGN(h, 16);
     for (int p = 0; p < 4; p++) {
         int chroma = p == 1 || p == 2, pw = chroma ? (w + 1) >> 1 : w, ph = chroma ? (h + 1) >> 1 : h;
