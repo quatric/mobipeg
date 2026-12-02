@@ -31,7 +31,8 @@
  * vblanks per frame for short seek steps) and paces the video by the audio.
  * Offsets are from the start of the file, or from the header when a stream
  * is built into a .gba ROM (at 0x2000 or 0x10000) and the first offset says
- * so, as the player decides it.
+ * so, as the player decides it. In an .aga audio file every frame points at
+ * one cover picture.
  */
 
 #include "libavutil/channel_layout.h"
@@ -49,6 +50,7 @@
 
 typedef struct AGVDemuxContext {
     uint32_t *offsets;
+    uint32_t *ends;        /* where each frame ends: .aga frames share one picture */
     uint32_t nb_frames, audio_off, audio_size, audio_rate;
     uint32_t frame;
     int64_t  audio_pos;    /* bytes of audio sent */
@@ -106,8 +108,14 @@ static int agv_read_header(AVFormatContext *s)
         for (uint32_t i = 0; i <= c->nb_frames; i++)
             c->offsets[i] += base;
     c->audio_off = c->offsets[c->nb_frames];
-    for (uint32_t i = 0; i < c->nb_frames; i++) {
+    c->ends = av_malloc_array(c->nb_frames + 1, sizeof(*c->ends));
+    if (!c->ends)
+        return AVERROR(ENOMEM);
+    c->ends[c->nb_frames] = c->audio_off;
+    for (int64_t i = c->nb_frames - 1; i >= 0; i--) {
         uint32_t a = c->offsets[i] & 0x7FFFFFFF, b = c->offsets[i + 1] & 0x7FFFFFFF;
+        c->ends[i] = b == a ? c->ends[i + 1] : b;
+        b = c->ends[i];
         if (b < a || b - a < AGV_MODE_BYTES || (size > 0 && b > size))
             return AVERROR_INVALIDDATA;
     }
@@ -153,7 +161,7 @@ static int agv_read_packet(AVFormatContext *s, AVPacket *pkt)
 
     if (c->frame < c->nb_frames && (video_ts <= audio_ts || c->audio_pos >= c->audio_size)) {
         uint32_t off = c->offsets[c->frame] & 0x7FFFFFFF;
-        uint32_t end = c->offsets[c->frame + 1] & 0x7FFFFFFF;
+        uint32_t end = c->ends[c->frame];
         if (avio_seek(s->pb, off, SEEK_SET) < 0)
             return AVERROR(EIO);
         if ((ret = av_get_packet(s->pb, pkt, end - off)) < 0)
@@ -201,13 +209,14 @@ static int agv_read_close(AVFormatContext *s)
 {
     AGVDemuxContext *c = s->priv_data;
     av_freep(&c->offsets);
+    av_freep(&c->ends);
     return 0;
 }
 
 const FFInputFormat ff_agv_demuxer = {
     .p.name         = "agv",
     .p.long_name    = NULL_IF_CONFIG_SMALL("AGV1 (EZ-Flash GBA video player)"),
-    .p.extensions   = "agv,gv3",
+    .p.extensions   = "agv,gv3,aga",
     .priv_data_size = sizeof(AGVDemuxContext),
     .flags_internal = FF_INFMT_FLAG_INIT_CLEANUP,
     .read_probe     = agv_probe,

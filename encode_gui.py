@@ -80,7 +80,7 @@ DECODER_FAMILIES = [
     ("ActImagine VX", "*.vx"),
     ("THP", "*.thp"),
     ("RocketVideo", "*.rvid"),
-    ("GBA EZ-Flash video", "*.agv"),
+    ("GBA EZ-Flash video / audio", "*.agv *.aga"),
     ("HVQM4", "*.h4m"),
     ("FastVideoDS", "*.fv"),
     ("Factor 5 DivX", "*.vid"),
@@ -108,6 +108,7 @@ AUDIO_ONLY_FORMATS = {
     "btsnd",
     "wii_photo_m4a",
     "3ds_sound",
+    "aga",
 }
 
 # Output container extension per format, mirroring encode.py's out_ext map
@@ -116,6 +117,7 @@ AUDIO_ONLY_FORMATS = {
 ENCODE_EXTENSIONS = {
     "hvqm4": "h4m",
     "fastvideo": "fv",
+    "gba_agv": "gba",
     "gba_ads": "mmstr",
     "gba_hydrogen": "mmstr",
     "wii_photo": "avi",
@@ -358,6 +360,8 @@ class EncodeGUI(tk.Tk):
             "GameCube/Wii THP .thp": "thp",
             "DS RocketVideo .rvid": "rvid",
             "GBA EZ-Flash video .agv": "agv",
+            "GBA video ROM, any flashcart .gba": "gba_agv",
+            "GBA EZ-Flash audio .aga": "aga",
             "GameCube/Wii HVQM4 .h4m": "hvqm4",
             "GameCube Factor 5 DivX .vid": "factor5",
             "DS ActImagine FastVideoDS .fv": "fastvideo",
@@ -403,6 +407,8 @@ class EncodeGUI(tk.Tk):
             "thp": ["adpcm", "none"],
             "rvid": ["pcm", "none"],
             "agv": ["pcm", "none"],
+            "gba_agv": ["pcm", "none"],
+            "aga": ["pcm"],
             # hvqm4 has no audio support yet -- video only.
             "hvqm4": ["none"],
             "factor5": ["adpcm", "none"],
@@ -819,6 +825,7 @@ class EncodeGUI(tk.Tk):
                     "thp",
                     "rvid",
                     "agv",
+                    "gba_agv",
                     "dpg",
                     "wii_photo",
                     "3ds_camera",
@@ -2470,6 +2477,7 @@ class EncodeGUI(tk.Tk):
             "thp",
             "rvid",
             "agv",
+            "gba_agv",
             "dpg",
             "factor5",
             "flipnote",
@@ -2493,6 +2501,7 @@ class EncodeGUI(tk.Tk):
                 "thp",
                 "rvid",
                 "agv",
+                "gba_agv",
                 "dpg",
                 "wii_photo",
                 "factor5",
