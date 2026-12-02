@@ -1147,7 +1147,7 @@ def main():
         "fmt",
         nargs="?",
         default="mo",
-        help="Format (mo, moflex, moflex3d, mods, vx, ty, gba_ads, gba_hydrogen, wii_photo, wii_photo_m4a, nintendo_channel, topos, topos3d, topos_mpeg2, topos3d_mpeg2, mivf, bink, bink2, 3ds_camera, 3ds_camera3d, 3ds_sound, thp, rvid, dpg, hvqm4, fastvideo, factor5, flipnote, flipnote3d) — use 'decode' to decode any supported file including .gba/.mmstr/.3gp/.m4a/.rvid/.h4m/.vid/.ty, 'play' to play one back without writing a file, 'inspect' to run a read-only MOFLEX preflight check on a .moflex, or 'cia' to package an already-encoded .moflex into a 3DS video CIA (see --cia-* flags)",
+        help="Format (mo, moflex, moflex3d, mods, vx, ty, gba_ads, gba_hydrogen, wii_photo, wii_photo_m4a, nintendo_channel, topos, topos3d, topos_mpeg2, topos3d_mpeg2, mivf, bink, bink2, 3ds_camera, 3ds_camera3d, 3ds_sound, thp, rvid, agv, dpg, hvqm4, fastvideo, factor5, flipnote, flipnote3d) — use 'decode' to decode any supported file including .gba/.mmstr/.3gp/.m4a/.rvid/.h4m/.vid/.ty, 'play' to play one back without writing a file, 'inspect' to run a read-only MOFLEX preflight check on a .moflex, or 'cia' to package an already-encoded .moflex into a 3DS video CIA (see --cia-* flags)",
     )
     parser.add_argument(
         "audio",
@@ -1777,6 +1777,10 @@ def main():
         # encoder + muxer (LZ10 compression lives in libavcodec/rvid.c); no
         # external helper. DS screen is 256x192; source is packed to rgb24.
         mode, dmx, scale, moaud, cvc = "vid", "rvid", "256:192", 0, "rvid"
+    elif fmt == "agv":
+        # AGV1 for the GBA Video Studio / EZ-Flash players (gbavideo.github.io):
+        # 240x160 BGR555 4x4-cell video and signed 8-bit mono PCM.
+        mode, dmx, scale, moaud, cvc = "vid", "agv", "240:160", 0, "agv"
     elif fmt == "dpg":
         # Nintendo DS DPG (MoonShell): MPEG-1 video + MP2 audio in separate
         # regions of the file. DS screen is 256x192.
@@ -1818,7 +1822,7 @@ def main():
     else:
         print(
             f"unknown format '{fmt}' "
-            f"(play|decode|mo|moflex|moflex3d|mods|vx|ty|gba_ads|gba_hydrogen|wii_photo|wii_photo_m4a|nintendo_channel|topos|topos3d|topos_mpeg2|topos3d_mpeg2|mivf|bink|bink2|3ds_camera|3ds_camera3d|3ds_sound|thp|rvid|dpg|hvqm4|fastvideo|factor5|flipnote|flipnote3d|"
+            f"(play|decode|mo|moflex|moflex3d|mods|vx|ty|gba_ads|gba_hydrogen|wii_photo|wii_photo_m4a|nintendo_channel|topos|topos3d|topos_mpeg2|topos3d_mpeg2|mivf|bink|bink2|3ds_camera|3ds_camera3d|3ds_sound|thp|rvid|agv|dpg|hvqm4|fastvideo|factor5|flipnote|flipnote3d|"
             f"{'|'.join(AUDIO_FORMATS)})"
         )
         sys.exit(2)
@@ -2790,6 +2794,16 @@ def main():
                     "2",
                 ]
             )
+    elif fmt == "agv":
+        # The player seeks to multiples of the keyframe interval: one a second.
+        agv_fps = round(float(Fraction(fps_ovr))) if fps_ovr else 24
+        enc_opts.extend(["-g", str(max(1, agv_fps)), "-r", str(max(1, agv_fps))])
+        if audio == "none":
+            enc_opts.append("-an")
+        else:
+            enc_opts.extend(
+                ["-c:a", "pcm_s8", "-ac", "1", "-ar", str(audio_rate if audio_rate > 0 else 21024)]
+            )
     elif fmt == "rvid":
         # RocketVideo: 16bpp (RGB555/565) frames, optional Nintendo LZ10, encoded
         # entirely by ffmpeg's rvid encoder. The encoder consumes rgb24 and packs
@@ -3076,6 +3090,9 @@ def main():
         fps_filter = "fps=15"
     elif fmt == "nintendo_channel":
         fps_filter = "fps=25"
+    elif fmt == "agv":
+        # the player runs at whole frame rates; the Studio's default is 24
+        fps_filter = "fps=24"
     elif fmt == "flipnote":
         fps_filter = "fps=12"
     elif fmt in ("factor5", "f5vid"):

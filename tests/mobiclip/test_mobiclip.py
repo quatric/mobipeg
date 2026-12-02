@@ -786,6 +786,68 @@ class ExternalSampleTests(unittest.TestCase):
             EXTERNAL_REF.write_text(json.dumps(refs, indent=2, sort_keys=True) + "\n")
 
 
+
+class NewFormats43(unittest.TestCase):
+    """AGV1, 3D moflex pairs and Super MOFLEX tracks (4.3)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_agv_roundtrip(self):
+        out = self.dir / "t.agv"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=240x160:r=24", "-f", "lavfi",
+               "-i", "sine=r=21024", "-t", "2", "-c:v", "agv", "-g", "24",
+               "-c:a", "pcm_s8", "-ac", "1", "-y", out)
+        data = out.read_bytes()
+        hdr = struct.unpack("<10I", data[:40])
+        # magic, frames, vblanks/frame, rate, bytes/vblank, -, keyint, 15 s, 30 s, Timer 0
+        self.assertEqual((hdr[0], hdr[1], hdr[2], hdr[3], hdr[4], hdr[6], hdr[7], hdr[9]),
+                         (0x31564741, 48, 2, 21024, 350, 24, 360, 0xFCE2))
+        self.assertEqual(data[-16:-8], b"ARV45OK!")
+        log = ffmpeg("-v", "info", "-i", out, "-f", "lavfi", "-i",
+                     "testsrc2=s=240x160:r=24", "-t", "2", "-lavfi",
+                     "[0:v]format=rgb24[a];[1:v]format=rgb24[b];[a][b]psnr",
+                     "-f", "null", "-").stderr.decode()
+        psnr = float(log.rsplit("average:", 1)[1].split()[0])
+        self.assertGreater(psnr, 30)
+
+    def test_super_moflex_tracks(self):
+        ass = self.dir / "t.ass"
+        out = self.dir / "s.moflex"
+        srt = self.dir / "t.srt"
+        srt.write_text("1\n00:00:00,500 --> 00:00:01,500\nHello\n\n")
+        ffmpeg("-i", srt, "-y", ass)
+        args = ["-f", "lavfi", "-i", "testsrc=s=400x240:r=30"]
+        for f in (440, 660, 880):
+            args += ["-f", "lavfi", "-i", f"sine=f={f}:r=32000"]
+        args += ["-i", ass, "-t", "2", "-map", "0", "-map", "1", "-map", "2",
+                 "-map", "3", "-map", "4", "-c:v", "mobiclip", "-c:a", "pcm_s16le",
+                 "-ac", "2", "-c:s", "ass", "-metadata:s:a:2", "language=fra",
+                 "-f", "moflex", "-y", out]
+        ffmpeg(*args)
+        info = ffprobe("-show_entries", "stream=codec_name:stream_tags=language",
+                       "-of", "csv", out).stdout.decode()
+        self.assertEqual(info.count("adpcm_ima_moflex"), 3)
+        self.assertIn("fra", info)
+        self.assertIn("stream,ass", info)
+        back = self.dir / "back.ass"
+        ffmpeg("-i", out, "-map", "0:s", "-c", "copy", "-y", back)
+        self.assertIn("Dialogue: 0,0:00:00.50,0:00:01.50,", back.read_text())
+
+    def test_moflex_3d_pairs_decode(self):
+        # each L/R pair now shares one timestamp; every picture must still decode
+        out = self.dir / "t3d.moflex"
+        ffmpeg("-f", "lavfi", "-i", "testsrc=s=400x240:r=60", "-t", "1",
+               "-c:v", "mobiclip", "-f", "moflex", "-mo_layout", "0", "-y", out)
+        n = ffprobe("-count_frames", "-select_streams", "v:0", "-show_entries",
+                    "stream=nb_read_frames", "-of", "csv=p=0", out).stdout.decode()
+        self.assertEqual(n.strip(), "60")
+
+
 if __name__ == "__main__":
     if "--update-refs" in sys.argv:
         sys.argv.remove("--update-refs")
