@@ -21,16 +21,10 @@
 #include "internal.h"
 
 #define FVMV_HEADER_SIZE 0x20
-#define FVMV_IWRAM_SIZE  0x8000
 #define FVMV_FPS         8
 #define FVMV_AUDIO_RATE  65536
 #define FVMV_AUDIO_IN    40
 #define FVMV_AUDIO_OUT   1024
-
-static const uint8_t decoder_sig[] = {
-    0xf0, 0x5f, 0x2d, 0xe9, 0x02, 0x81, 0xa0, 0xe3,
-    0x41, 0x9e, 0x4f, 0xe2,
-};
 
 typedef struct FVMVStream {
     int64_t off, first, end;
@@ -82,7 +76,7 @@ static int fvmv_read_header(AVFormatContext *avctx)
 {
     FVMVContext *s = avctx->priv_data;
     AVIOContext *pb = avctx->pb;
-    int64_t size = avio_size(pb), decoder = -1;
+    int64_t size = avio_size(pb);
     FVMVStream best = { 0 };
     uint8_t *rom;
     int want = s->resource ? atoi(s->resource) : -1;
@@ -112,25 +106,12 @@ static int fvmv_read_header(AVFormatContext *avctx)
     if (!best.frames)
         goto out;
 
-    for (int64_t off = 0; off + sizeof(decoder_sig) <= size; off++) {
-        if (!memcmp(rom + off, decoder_sig, sizeof(decoder_sig))) {
-            decoder = off - 0x5fe8;
-            break;
-        }
-    }
-    if (decoder < 0 || decoder + FVMV_IWRAM_SIZE > size)
-        goto out;
-
     for (int audio = 0; audio < 2; audio++) {
         AVStream *st = avformat_new_stream(avctx, NULL);
         if (!st) {
             ret = AVERROR(ENOMEM);
             goto out;
         }
-        ret = ff_alloc_extradata(st->codecpar, FVMV_IWRAM_SIZE);
-        if (ret < 0)
-            goto out;
-        memcpy(st->codecpar->extradata, rom + decoder, FVMV_IWRAM_SIZE);
         if (!audio) {
             st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
             st->codecpar->codec_id   = AV_CODEC_ID_FVMV;
