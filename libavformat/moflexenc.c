@@ -85,6 +85,8 @@ typedef struct QEntry {
     int64_t  pts;       /* µs */
     int      si;        /* stream index (0 video, 1 audio) */
     int64_t  vframe;    /* video frame number, -1 for audio */
+    int      eye;       /* 3D pairs: 0 left, 1 right; -1 otherwise */
+    int64_t  seq;       /* arrival order: keeps a pair's L before R at their shared ts */
 } QEntry;
 
 typedef struct MOFLEXMuxContext {
@@ -129,6 +131,7 @@ typedef struct MOFLEXMuxContext {
     int data_ep;                /* EP stream index of the seek-table data desc */
     int audio_ep;               /* EP stream index of the audio descriptor     */
     int mo_layout;              /* ImageLayout byte for video 0 (Simple2D = 6) */
+    int64_t qseq;               /* q_push arrival counter */
     int mo_layout2;             /* ImageLayout byte for video 1                */
 
     AVRational vfr;             /* video frame rate */
@@ -376,7 +379,7 @@ static int open_block(AVFormatContext *s, int64_t pts, int frame_start)
      * discard the already-accumulated first half of any frame that spans into
      * the sync block.  Deferring the sync to the next frame start (at most one
      * frame ~= 33ms late vs the 1s interval) keeps frames contiguous. */
-    int do_sync = frame_start && ((off == 0) || (pts >= m->next_sync_us));
+    int do_sync = (off == 0) || (frame_start && pts >= m->next_sync_us);
 
     if (do_sync) {
         int64_t frame = m->vfr.num > 0
@@ -419,8 +422,14 @@ static void close_block_m(MOFLEXMuxContext *m)
     m->block_start = -1;
 }
 
+/* 3D interleaved left/right in one video stream (ImageLayout 0/1) */
+static int pair3d(const MOFLEXMuxContext *m)
+{
+    return m->nb_video == 1 && (m->mo_layout == 0 || m->mo_layout == 1);
+}
+
 static int emit_frame(AVFormatContext *s, int si, const uint8_t *data, int size,
-                      int64_t pts, int final_ef)
+                      int64_t pts, int final_ef, int sync_ok)
 {
     MOFLEXMuxContext *m = s->priv_data;
     int off = 0;
@@ -433,12 +442,14 @@ static int emit_frame(AVFormatContext *s, int si, const uint8_t *data, int size,
     /* At this frame boundary, if a sync is due, close any block left open by
      * the previous (complete) frame so this frame begins a fresh sync block.
      * This guarantees no frame ever spans a sync-counter change. */
-    if (m->block_start >= 0 && pts >= m->next_sync_us)
+    /* 3D pairs: a sync point (where a seek lands) only ever starts on a LEFT eye picture, as the
+     * official encoder does -- a seek landing on a right eye showed the two eyes a frame apart */
+    if (m->block_start >= 0 && pts >= m->next_sync_us && sync_ok)
         close_block_m(m);
 
     while (off < size) {
         if (m->block_start < 0) {
-            int ret = open_block(s, pts, off == 0);
+            int ret = open_block(s, pts, off == 0 && sync_ok);
             if (ret < 0)
                 return ret;
         }
@@ -626,7 +637,7 @@ static int moflex_write_header(AVFormatContext *s)
  * packets into the interleave queue with microsecond timestamps.
  * ---------------------------------------------------------------- */
 static int q_push(MOFLEXMuxContext *m, int si, const uint8_t *data, int size,
-                  int64_t pts)
+                  int64_t pts, int eye)
 {
     if (m->nq >= m->qcap) {
         int ncap = m->qcap ? m->qcap * 2 : 1024;
@@ -644,6 +655,8 @@ static int q_push(MOFLEXMuxContext *m, int si, const uint8_t *data, int size,
     m->q[m->nq].pts  = pts;
     m->q[m->nq].si   = si;
     m->q[m->nq].vframe = -1;
+    m->q[m->nq].eye  = eye;
+    m->q[m->nq].seq  = m->qseq++;
     m->nq++;
     return 0;
 }
@@ -677,7 +690,7 @@ static int drain_audio(AVFormatContext *s)
             return ret;
         int64_t pts = m->audio_rate
             ? 1 + m->audio_samples * 1000000LL / m->audio_rate : 1;
-        ret = q_push(m, m->audio_ep, apkt.data, apkt.size, pts); /* audio is last in retail descriptor order */
+        ret = q_push(m, m->audio_ep, apkt.data, apkt.size, pts, -1); /* audio is last in retail descriptor order */
         m->audio_samples += audio_pkt_samples(m, apkt.size);
         av_packet_unref(&apkt);
         if (ret < 0)
@@ -748,7 +761,16 @@ static int moflex_write_packet(AVFormatContext *s, AVPacket *pkt)
      * two eyes share a common timeline. */
     int v = (m->nb_video > 1 && pkt->stream_index == m->video_in[1]) ? 1 : 0;
     int64_t pts = 1 + m->vframes[v] * 1000000LL * m->vfr.den / m->vfr.num;
-    int ret = q_push(m, v, vdata, vsize, pts);
+    int eye = -1;
+    if (pair3d(m)) {
+        /* 3D interleaved (L,R,L,R at twice the pair rate): a pair shares its left
+         * eye's timestamp, as the official encoder writes it -- players pair the
+         * eyes by it (brainphreak/clownsec-moflex-encoder) */
+        int64_t n = m->vframes[v];
+        eye = (int)(n & 1);
+        pts = 1 + (n - eye) * 1000000LL * m->vfr.den / m->vfr.num;
+    }
+    int ret = q_push(m, v, vdata, vsize, pts, eye);
     if (ret >= 0)
         m->q[m->nq - 1].vframe = m->vframes[v];
     m->vframes[v]++;
@@ -766,7 +788,8 @@ static int q_cmp(const void *a, const void *b)
 {
     const QEntry *x = a, *y = b;
     if (x->pts != y->pts) return x->pts < y->pts ? -1 : 1;
-    return x->si - y->si;   /* video (0), data (1), audio (2) at equal ts */
+    if (x->si != y->si) return x->si - y->si;   /* video (0), data (1), audio (2) at equal ts */
+    return x->seq < y->seq ? -1 : x->seq > y->seq;   /* a 3D pair: left before right */
 }
 
     /* Real front emitter, used both to measure the front size and to write it. */
@@ -963,13 +986,13 @@ static int moflex_write_trailer(AVFormatContext *s)
                 }
             }
 
-            ret = emit_frame(s, m->audio_ep, combined, combined_sz, m->q[i].pts, 1);
+            ret = emit_frame(s, m->audio_ep, combined, combined_sz, m->q[i].pts, 1, !pair3d(m));
             av_free(combined);
             if (ret < 0) goto end;
             i = j;
         } else {
             ret = emit_frame(s, m->q[i].si, m->q[i].data, m->q[i].size,
-                             m->q[i].pts, 1);
+                             m->q[i].pts, 1, !pair3d(m) || m->q[i].eye == 0);
             if (ret < 0) goto end;
             i++;
         }
