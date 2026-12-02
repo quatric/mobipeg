@@ -1391,9 +1391,10 @@ class EncodeGUI(tk.Tk):
                 cmd.extend(["--jobs", jobs])
         if fmt in self.SUPER_FORMATS and self.enc_super_var.get():
             cmd.append("--super")
-            a2 = self.enc_audio2_var.get().strip()
-            if a2:
-                cmd.extend(["--audio2", a2])
+            # several extra tracks: separate the files with ';'
+            for a2 in self.enc_audio2_var.get().split(";"):
+                if a2.strip():
+                    cmd.extend(["--audio2", a2.strip()])
             for key, flag in (("lang", "--lang"), ("lang2", "--lang2")):
                 v = self.persist_vars[key].get().strip()
                 if v:

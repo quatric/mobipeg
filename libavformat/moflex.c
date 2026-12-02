@@ -379,6 +379,68 @@ static void moflex_parse_srt(FFDemuxSubtitlesQueue *q, const uint8_t *srt_data, 
     ff_subtitles_queue_finalize(NULL, q);
 }
 
+/* An ASS/SSA track (brainphreak/moflex-studio embeds them as-is): the script
+ * up to the [Events] Format line becomes extradata, each Dialogue line a
+ * packet in FFmpeg's ASS packet layout. */
+static int moflex_parse_ass(AVStream *st, FFDemuxSubtitlesQueue *q,
+                            const char *data, int len)
+{
+    const char *ev = strstr(data, "[Events]"), *fmt, *p;
+    int read_order = 0;
+    AVBPrint buf;
+
+    fmt = ev ? strstr(ev, "Format:") : NULL;
+    if (!fmt)
+        return AVERROR_INVALIDDATA;
+    p = strchr(fmt, '\n');
+    p = p ? p + 1 : data + len;
+    if (ff_alloc_extradata(st->codecpar, p - data) < 0)
+        return AVERROR(ENOMEM);
+    memcpy(st->codecpar->extradata, data, p - data);
+
+    av_bprint_init(&buf, 0, AV_BPRINT_SIZE_UNLIMITED);
+    while (p < data + len) {
+        const char *eol = strchr(p, '\n');
+        int n = (eol ? eol : data + len) - p, layer, h1, m1, s1, c1, h2, m2, s2, c2, off = 0;
+        while (n > 0 && p[n - 1] == '\r')
+            n--;
+        if (sscanf(p, "Dialogue: %d,%d:%d:%d.%d,%d:%d:%d.%d,%n",
+                   &layer, &h1, &m1, &s1, &c1, &h2, &m2, &s2, &c2, &off) >= 9 && off > 0 && off <= n) {
+            int64_t start = ((h1 * 60LL + m1) * 60 + s1) * 1000 + c1 * 10;
+            int64_t end   = ((h2 * 60LL + m2) * 60 + s2) * 1000 + c2 * 10;
+            AVPacket *sub;
+            av_bprint_clear(&buf);
+            av_bprintf(&buf, "%d,%d,%.*s", read_order++, layer, n - off, p + off);
+            sub = ff_subtitles_queue_insert_bprint(q, &buf, 0);
+            if (sub) {
+                sub->pts = sub->dts = start;
+                sub->duration = end > start ? end - start : 0;
+                sub->stream_index = st->index;
+            }
+        }
+        p = eol ? eol + 1 : data + len;
+    }
+    av_bprint_finalize(&buf, NULL);
+    ff_subtitles_queue_finalize(NULL, q);
+    return 0;
+}
+
+/* SUB0/SUB1 hold SRT or ASS; the player tells them apart by content */
+static void moflex_parse_sub(AVStream *st, FFDemuxSubtitlesQueue *q,
+                             const uint8_t *data, int len)
+{
+    const char *t = (const char *)data;
+    if (len >= 3 && !memcmp(t, "\xEF\xBB\xBF", 3))
+        t += 3;
+    if (!strncmp(t, "[Script Info]", 13) &&
+        moflex_parse_ass(st, q, t, len - (t - (const char *)data)) >= 0) {
+        st->codecpar->codec_id = AV_CODEC_ID_ASS;
+        return;
+    }
+    st->codecpar->codec_id = AV_CODEC_ID_SUBRIP;
+    moflex_parse_srt(q, data, len, st->index);
+}
+
 static int moflex_parse_trailer(AVFormatContext *s)
 {
     MOFLEXDemuxContext *m = s->priv_data;
@@ -518,11 +580,10 @@ static int moflex_parse_trailer(AVFormatContext *s)
                         AVStream *st = avformat_new_stream(s, NULL);
                         if (st) {
                             st->codecpar->codec_type = AVMEDIA_TYPE_SUBTITLE;
-                            st->codecpar->codec_id = AV_CODEC_ID_SUBRIP;
                             avpriv_set_pts_info(st, 64, 1, 1000);
                             av_dict_set(&st->metadata, "language", lang, 0);
                             m->tr_subs[m->nb_tr_subs].stream_index = st->index;
-                            moflex_parse_srt(&m->tr_subs[m->nb_tr_subs].q, srt_data, srt_len, st->index);
+                            moflex_parse_sub(st, &m->tr_subs[m->nb_tr_subs].q, srt_data, srt_len);
                             m->nb_tr_subs++;
                         }
                     }
@@ -539,10 +600,9 @@ static int moflex_parse_trailer(AVFormatContext *s)
                         AVStream *st = avformat_new_stream(s, NULL);
                         if (st) {
                             st->codecpar->codec_type = AVMEDIA_TYPE_SUBTITLE;
-                            st->codecpar->codec_id = AV_CODEC_ID_SUBRIP;
                             avpriv_set_pts_info(st, 64, 1, 1000);
                             m->tr_subs[m->nb_tr_subs].stream_index = st->index;
-                            moflex_parse_srt(&m->tr_subs[m->nb_tr_subs].q, srt_data, srt_len, st->index);
+                            moflex_parse_sub(st, &m->tr_subs[m->nb_tr_subs].q, srt_data, srt_len);
                             m->nb_tr_subs++;
                         }
                     }
