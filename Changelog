@@ -1,6 +1,9 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.4.1:
+- AGV1 encoder: now a port of gbavideo's GBA Video Studio encoder and gives its frames byte for byte; -kbps (or -b:v) is the Studio's rate setting (150 by default), the threshold options override what it picks, and keyframes come once a second unless -g says otherwise
+
 version 4.4:
 - Merged FFmpeg master (2026-12-02)
 - AGV1 .gba ROMs (agv_gba muxer, 'gba_agv' in encode.py and the GUI): gbavideo's player built in, so the video plays on any flashcart or emulator; byte for byte the Universal .GBA Video ROM Encoder's ROM for the same frames and audio
