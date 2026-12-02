@@ -105,7 +105,8 @@ its output exactly for the same input, which is how they are tested:
 | MOFLEX FastAudio | [MoflexTool](https://github.com/koori0831/MoflexTool) | every audio packet |
 | MOFLEX IMA ADPCM | MoflexTool | every sample code |
 | Flipnote Studio 3D `.kwz` layers | notes saved by Flipnote Studio 3D | the compressed data of a layer that stands alone or skips unchanged tiles in runs, for the same layer contents |
-| AGV1 `.agv` container | [GBA Video Studio](https://gbavideo.github.io) by Kestrel (`agv_batch_encode.py`) | the header, frame table, audio padding and end marker |
+| AGV1 video | [GBA Video Studio](https://gbavideo.github.io) by Kestrel (`agv_batch_encode.py`) | every frame, at the same rate setting |
+| AGV1 `.agv` container | GBA Video Studio | the header, frame table, audio padding and end marker |
 | AGV1 `.gba` ROM | gbavideo's Universal .GBA Video ROM Encoder | the whole ROM, for the same frames and PCM |
 | `.aga` | gbavideo's AGA studio (`aga_batch_encode.py`) | the whole file, for the same cover frame and PCM |
 
@@ -113,9 +114,12 @@ AGV1 is the stream the EZ-Flash GBA Video Studio players of
 [gbavideo.github.io](https://gbavideo.github.io), made by Kestrel
 ([@OkLynx](https://x.com/OkLynx)), play from an SD card:
 240x160 video in 4x4 cells of one, two or four BGR555 colours, and signed
-8-bit mono PCM. `-b:v` gives frames a byte budget (keyframes get the larger
-share, as the Studio's encoder splits it); `-skip_threshold`,
-`-solid_threshold` and `-mode2_threshold` tune the cell choices.
+8-bit mono PCM. The encoder is a port of the Studio's and gives its frames
+byte for byte. `-kbps` (or `-b:v`) is the Studio's rate setting, 150 by
+default: it picks the cell thresholds and each frame's byte budget, and is
+not a literal bit rate. `-skip_threshold`, `-solid_threshold` and
+`-mode2_threshold` override the thresholds it picks; `-max_frame_bytes` caps
+every frame.
 
 ```sh
 python3 encode.py agv pcm input.mp4
