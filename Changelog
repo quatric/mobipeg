@@ -1,6 +1,12 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.4:
+- Merged FFmpeg master (2026-12-02)
+- AGV1 .gba ROMs (agv_gba muxer, 'gba_agv' in encode.py and the GUI): gbavideo's player built in, so the video plays on any flashcart or emulator; byte for byte the Universal .GBA Video ROM Encoder's ROM for the same frames and audio
+- .aga audio for the EZ-Flash GBA audio player (aga muxer, 'aga' in encode.py and the GUI), laid out as gbavideo's AGA studio writes it; the agv demuxer reads .aga
+- Credits: gbavideo's author, Kestrel (@OkLynx)
+
 version 4.3:
 - Rebased onto FFmpeg master (2026-12-01)
 - Bink 2 (.bk2): movies whose last 32-pixel macroblock column shows 16 pixels or fewer (the 720x1280 phone clips) decode undamaged (from Librett0/vice-lens-ffmpeg)
