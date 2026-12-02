@@ -21,6 +21,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include "amr.h"
 #include "avformat.h"
 #include "demux.h"
 #include "internal.h"
@@ -28,6 +29,7 @@
 #include "libavcodec/mpeg4audio.h"
 #include "libavcodec/mpegaudiodata.h"
 #include "libavutil/channel_layout.h"
+#include "libavutil/mem.h"
 
 /* http://www.mp4ra.org */
 /* ordered by muxing preference */
@@ -49,7 +51,7 @@ const AVCodecTag ff_mp4_obj_type[] = {
     { AV_CODEC_ID_AAC         , 0x67 }, /* MPEG-2 AAC Low */
     { AV_CODEC_ID_AAC         , 0x68 }, /* MPEG-2 AAC SSR */
     { AV_CODEC_ID_MP3         , 0x69 }, /* 13818-3 */
-    { AV_CODEC_ID_MP2         , 0x69 }, /* 11172-3 */
+    { AV_CODEC_ID_MP2         , 0x69 }, /* 13818-3 */
     { AV_CODEC_ID_MPEG1VIDEO  , 0x6A }, /* 11172-2 */
     { AV_CODEC_ID_MP3         , 0x6B }, /* 11172-3 */
     { AV_CODEC_ID_MJPEG       , 0x6C }, /* 10918-1 */
@@ -322,9 +324,9 @@ void ff_mp4_parse_es_descr(AVIOContext *pb, int *es_id)
 
 static const AVCodecTag mp4_audio_types[] = {
     { AV_CODEC_ID_MP3ON4, AOT_PS   }, /* old mp3on4 draft */
-    { AV_CODEC_ID_MP3ON4, AOT_L1   }, /* layer 1 */
-    { AV_CODEC_ID_MP3ON4, AOT_L2   }, /* layer 2 */
-    { AV_CODEC_ID_MP3ON4, AOT_L3   }, /* layer 3 */
+    { AV_CODEC_ID_MP1,    AOT_L1   }, /* layer 1, one frame per AU */
+    { AV_CODEC_ID_MP2,    AOT_L2   }, /* layer 2, one frame per AU */
+    { AV_CODEC_ID_MP3ON4, AOT_L3   }, /* layer 3, mp3_channel_elements */
     { AV_CODEC_ID_MP4ALS, AOT_ALS  }, /* MPEG-4 ALS */
     { AV_CODEC_ID_NONE,   AOT_NULL },
 };
@@ -373,6 +375,9 @@ int ff_mp4_read_dec_config_descr(void *logctx, AVStream *st, AVIOContext *pb)
                 st->codecpar->sample_rate = cfg.ext_sample_rate;
             else
                 st->codecpar->sample_rate = cfg.sample_rate;
+            if (!(st->codecpar->codec_id = ff_codec_get_id(mp4_audio_types,
+                                                        cfg.object_type)))
+                st->codecpar->codec_id = AV_CODEC_ID_AAC;
             switch (cfg.object_type) {
             case AOT_AAC_MAIN:
             case AOT_AAC_LC:
@@ -384,18 +389,63 @@ int ff_mp4_read_dec_config_descr(void *logctx, AVStream *st, AVIOContext *pb)
             case AOT_USAC:
                 st->codecpar->frame_size = cfg.frame_length;
                 break;
+            case AOT_L1:
+            case AOT_L2:
+                /* Access units are plain frames, the AudioSpecificConfig
+                 * is not their extradata. */
+                st->codecpar->frame_size = av_get_audio_frame_duration2(st->codecpar, 0);
+                av_freep(&st->codecpar->extradata);
+                st->codecpar->extradata_size = 0;
+                break;
             }
             av_log(logctx, AV_LOG_TRACE, "mp4a config channels %d obj %d ext obj %d "
                     "sample rate %d ext sample rate %d frame_length %d\n", cfg.channels,
                     cfg.object_type, cfg.ext_object_type,
                     cfg.sample_rate, cfg.ext_sample_rate,
                     cfg.frame_length);
-            if (!(st->codecpar->codec_id = ff_codec_get_id(mp4_audio_types,
-                                                        cfg.object_type)))
-                st->codecpar->codec_id = AV_CODEC_ID_AAC;
         }
     }
     return 0;
+}
+
+int ff_amr_write_config_atom(AVIOContext *pb,
+                             enum AVCodecID codec_id,
+                             int quicktime)
+{
+    avio_wb32(pb, FF_AMR_CONFIG_ATOM_SIZE);
+    /* Apple's layout uses samr for either codec. */
+    avio_write(pb, quicktime ? "samr" : "damr", 4);
+    avio_write(pb, "FFMP", 4);
+    avio_w8(pb, 0); /* decoder version */
+    /* All modes and comfort noise frames, per 3GPP TS 26.244, 6.7. */
+    avio_wb16(pb, codec_id == AV_CODEC_ID_AMR_WB ? 0x83FF : 0x81FF);
+    avio_w8(pb, 0); /* mode change period (no restriction) */
+    avio_w8(pb, 1); /* frames per sample */
+    return FF_AMR_CONFIG_ATOM_SIZE;
+}
+
+int ff_amr_check_frame_block(enum AVCodecID codec_id,
+                             const uint8_t *buf, int size,
+                             int channels)
+{
+    if (channels < 1)
+        return AVERROR_INVALIDDATA;
+
+    for (int ch = 0; ch < channels; ch++) {
+        int frame;
+
+        if (size <= 0)
+            return AVERROR_INVALIDDATA;
+        frame = ff_amr_frame_size(codec_id, *buf >> 3);
+        if (!frame)
+            return AVERROR_INVALIDDATA;
+        if (frame > size)
+            return codec_id == AV_CODEC_ID_AMR_NB && ch == channels - 1
+                   ? 0 : AVERROR_INVALIDDATA;
+        buf += frame;
+        size -= frame;
+    }
+    return size ? AVERROR_PATCHWELCOME : 0;
 }
 
 typedef struct MovChannelLayout {

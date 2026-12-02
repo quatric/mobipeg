@@ -86,7 +86,6 @@ typedef struct MXFIndexEntry {
 } MXFIndexEntry;
 
 typedef struct j2k_info_t {
-    uint16_t j2k_cap;        ///< j2k required decoder capabilities
     uint16_t j2k_rsiz;       ///< j2k required decoder capabilities (Rsiz)
     uint32_t j2k_xsiz;       ///< j2k width of the reference grid (Xsiz)
     uint32_t j2k_ysiz;       ///< j2k height of the reference grid (Ysiz)
@@ -96,6 +95,7 @@ typedef struct j2k_info_t {
     uint32_t j2k_ytsiz;      ///< j2k height of one reference tile with respect to the reference grid (YTsiz)
     uint32_t j2k_xt0siz;     ///< j2k horizontal offset from the origin of the reference grid to the left side of the first tile (XT0siz)
     uint32_t j2k_yt0siz;     ///< j2k vertical offset from the origin of the reference grid to the left side of the first tile (YT0siz)
+    uint16_t j2k_csiz;       ///< number of coded components (Csiz)
     uint8_t  j2k_comp_desc[12]; ///< j2k components descriptor (Ssiz(i), XRsiz(i), YRsiz(i))
 } j2k_info_t;
 
@@ -105,9 +105,11 @@ typedef struct MXFStreamContext {
     int index;               ///< index in mxf_essence_container_uls table
     const UID *codec_ul;
     const UID *container_ul;
+    UID clip_container_ul;   ///< clip wrapping essence container ul, used by OPAtom
     int order;               ///< interleaving order if dts are equal
     int interlaced;          ///< whether picture is interlaced
-    int field_dominance;     ///< tff=1, bff=2
+    int field_dominance;     ///< first field in temporal order, 1 or 2
+    int display_f2_offset;   ///< DisplayF2Offset, 0 or -1
     int signal_standard;
     int temporal_reordering;
     AVRational aspect_ratio; ///< display aspect ratio
@@ -115,6 +117,7 @@ typedef struct MXFStreamContext {
     int video_bit_rate;
     int slice_offset;
     int frame_size;          ///< frame size in bytes
+    int element_size;        ///< KAG aligned element size, constant for PCM and CBE
     int seq_closed_gop;      ///< all gops in sequence are closed, used in mpeg-2 descriptor
     int max_gop;             ///< maximum gop size, used by mpeg-2 descriptor
     int b_picture_count;     ///< maximum number of consecutive b pictures, used in mpeg-2 descriptor
@@ -477,7 +480,6 @@ typedef struct MXFContext {
     MXFIndexEntry *index_entries;
     unsigned edit_units_count;
     uint64_t timestamp;   ///< timestamp, as year(16),month(8),day(8),hour(8),minutes(8),msec/4(8)
-    uint8_t slice_count;  ///< index slice count minus 1 (1 if no audio, 0 otherwise)
     int last_indexed_edit_unit;
     uint64_t *body_partition_offset;
     unsigned body_partitions_count;
@@ -561,10 +563,9 @@ static void klv_encode_ber4_length(AVIOContext *pb, int len)
     avio_wb24(pb, len);
 }
 
-static void klv_encode_ber9_length(AVIOContext *pb, uint64_t len)
+static void klv_encode_ber8_length(AVIOContext *pb, uint64_t len)
 {
-    avio_w8(pb, 0x80 + 8);
-    avio_wb64(pb, len);
+    avio_wb64(pb, (UINT64_C(0x87) << 56) | (len & UINT64_C(0x00FFFFFFFFFFFFFF)));
 }
 
 /*
@@ -813,9 +814,9 @@ static void mxf_write_preface(AVFormatContext *s)
     mxf_write_local_tag(s, 8 + 16LL * DESCRIPTOR_COUNT(mxf->essence_container_count), 0x3B0A);
     mxf_write_essence_container_refs(s);
 
-    // write dm_scheme_refs
+    // write dm_scheme_refs, empty batch of ULs
     mxf_write_local_tag(s, 8, 0x3B0B);
-    avio_wb64(pb, 0);
+    mxf_write_refs_count(pb, 0);
 }
 
 /*
@@ -1383,7 +1384,7 @@ static int64_t mxf_write_generic_picture_desc(AVFormatContext *s, AVStream *st)
     if (sc->interlaced) {
         //Display F2 Offset
         mxf_write_local_tag(s, 4, 0x3217);
-        avio_wb32(pb, -((st->codecpar->height - display_height)&1));
+        avio_wb32(pb, sc->display_f2_offset);
     }
 
     if (sc->picture_descriptor_key == &mxf_rgba_descriptor_key) {
@@ -1392,18 +1393,26 @@ static int64_t mxf_write_generic_picture_desc(AVFormatContext *s, AVStream *st)
             'G', component_depth,
             'B', component_depth,
         };
-
         // pixel layout
         mxf_write_local_tag(s, 16, 0x3401);
         avio_write(pb, rgb_layout, 16);
 
-        // component max ref
-        mxf_write_local_tag(s, 4, 0x3406);
-        avio_wb32(pb, (1<<component_depth) - 1);
+        /* unknown DNxHD range is not assumed to be full range */
+        if (!(pix_desc->flags & AV_PIX_FMT_FLAG_FLOAT) &&
+            !(st->codecpar->codec_id == AV_CODEC_ID_DNXHD &&
+              sc->color_range == AVCOL_RANGE_UNSPECIFIED)) {
+            uint32_t max_ref = (UINT64_C(1) << component_depth) - 1;
+            uint32_t min_ref = 0;
 
-        // component min ref
-        mxf_write_local_tag(s, 4, 0x3407);
-        avio_wb32(pb, 0);
+            if (sc->color_range == AVCOL_RANGE_MPEG) {
+                max_ref = 235U << (component_depth - 8);
+                min_ref = 16U  << (component_depth - 8);
+            }
+            mxf_write_local_tag(s, 4, 0x3406);
+            avio_wb32(pb, max_ref);
+            mxf_write_local_tag(s, 4, 0x3407);
+            avio_wb32(pb, min_ref);
+        }
     } else {
         int h_chroma_sub_sample = 1 << pix_desc->log2_chroma_w;
         int v_chroma_sub_sample = 1 << pix_desc->log2_chroma_h;
@@ -1596,7 +1605,7 @@ static int mxf_write_jpeg2000_subdesc(AVFormatContext *s, AVStream *st)
     MXFStreamContext *sc = st->priv_data;
     AVIOContext *pb = s->pb;
     int64_t pos;
-    const AVPixFmtDescriptor *pix_desc = av_pix_fmt_desc_get(st->codecpar->format);
+    unsigned int ncomponents = sc->j2k_info.j2k_csiz;
 
     /* JPEG2000 subdescriptor key */
     avio_write(pb, mxf_jpeg2000_subdescriptor_key, 16);
@@ -1611,10 +1620,10 @@ static int mxf_write_jpeg2000_subdesc(AVFormatContext *s, AVStream *st)
     avio_wb16(pb, sc->j2k_info.j2k_rsiz);
     /* Width of the JPEG2000 reference grid (Xsiz) */
     mxf_write_local_tag(s, 4, 0x8402);
-    avio_wb32(pb, st->codecpar->width);
+    avio_wb32(pb, sc->j2k_info.j2k_xsiz);
     /* Height of the JPEG2000 reference grid (Ysiz) */
     mxf_write_local_tag(s, 4, 0x8403);
-    avio_wb32(pb, st->codecpar->height);
+    avio_wb32(pb, sc->j2k_info.j2k_ysiz);
     /* Horizontal offset from the reference grid origin to the left side of the image area (X0siz) */
     mxf_write_local_tag(s, 4, 0x8404);
     avio_wb32(pb, sc->j2k_info.j2k_x0siz);
@@ -1635,15 +1644,15 @@ static int mxf_write_jpeg2000_subdesc(AVFormatContext *s, AVStream *st)
     avio_wb32(pb, sc->j2k_info.j2k_yt0siz);
     /* Image components number (Csiz) */
     mxf_write_local_tag(s, 2, 0x840A);
-    avio_wb16(pb, pix_desc->nb_components);
+    avio_wb16(pb, ncomponents);
     /* Array of picture components where each component comprises 3 bytes named Ssiz(i) (Pixel bitdepth - 1),
        XRSiz(i) (Horizontal sampling), YRSiz(i) (Vertical sampling). The array of 3-byte groups is preceded
        by the array header comprising a 4-byte value of the number of components followed by a 4-byte
        value of 3. */
-    mxf_write_local_tag(s, 8 + 3*pix_desc->nb_components, 0x840B);
-    avio_wb32(pb, pix_desc->nb_components);
+    mxf_write_local_tag(s, 8 + 3 * ncomponents, 0x840B);
+    avio_wb32(pb, ncomponents);
     avio_wb32(pb, 3);
-    avio_write(pb, sc->j2k_info.j2k_comp_desc, 3*pix_desc->nb_components);
+    avio_write(pb, sc->j2k_info.j2k_comp_desc, 3 * ncomponents);
 
     mxf_update_klv_size(pb, pos);
     return 0;
@@ -2056,6 +2065,40 @@ static unsigned klv_fill_size(uint64_t size)
         return pad & (KAG_SIZE-1);
 }
 
+// KAG-aligned size including the 16-byte key and 4-byte BER length,
+// and the fill KLV that always follows, ST 379-2 8.3.
+static unsigned mxf_element_size(unsigned payload)
+{
+    return FFALIGN(16 + 4 + payload + 16 + 4, KAG_SIZE);
+}
+
+/**
+ * Number of slices minus 1. Elements following the VBE picture are in slice 1,
+ * there should be no slices if the picture is the last element, ST 377-1 11.1.4.
+ */
+static int mxf_index_slice_count(AVFormatContext *s)
+{
+    MXFContext *mxf = s->priv_data;
+    return !mxf->edit_unit_byte_count && s->nb_streams > 1;
+}
+
+static int mxf_index_entry_size(AVFormatContext *s)
+{
+    return 11 + 4 * mxf_index_slice_count(s);
+}
+
+// largest IndexEntryArray fitting a 2 byte local set length
+static int mxf_index_max_entries(AVFormatContext *s)
+{
+    return (UINT16_MAX - 8) / mxf_index_entry_size(s);
+}
+
+static int mxf_index_delta_count(AVFormatContext *s)
+{
+    // one delta entry per element, plus the system item except in OPAtom
+    return s->nb_streams + !IS_OPATOM(s);
+}
+
 static int mxf_check_frame_offset(AVFormatContext *s, int offset)
 {
     if (offset >= INT8_MIN && offset <= INT8_MAX)
@@ -2068,30 +2111,28 @@ static int mxf_check_frame_offset(AVFormatContext *s, int offset)
     return AVERROR_PATCHWELCOME;
 }
 
-static int mxf_write_index_table_segment(AVFormatContext *s)
+// Fixed local tags and DeltaEntryArray, excluding the KLV key and length.
+static unsigned mxf_index_header_size(AVFormatContext *s)
+{
+    return 85 + 12 + 6 * mxf_index_delta_count(s);
+}
+
+static void mxf_write_index_table_segment_header(AVFormatContext *s, int64_t start, int duration)
 {
     MXFContext *mxf = s->priv_data;
     AVIOContext *pb = s->pb;
-    int i, j, temporal_reordering = 0;
-    int key_index = mxf->last_key_index;
-    int prev_non_b_picture = 0;
-    int audio_frame_size = 0;
-    int64_t pos;
-    int err;
+    unsigned element_delta = 0;
+    unsigned size = mxf_index_header_size(s);
+    int i;
 
-    av_log(s, AV_LOG_DEBUG, "edit units count %d\n", mxf->edit_units_count);
-
-    if (!mxf->edit_units_count && !mxf->edit_unit_byte_count)
-        return 0;
-
+    if (duration)
+        size += 12 + duration * mxf_index_entry_size(s);
     avio_write(pb, index_table_segment_key, 16);
-
-    klv_encode_ber4_length(pb, 0);
-    pos = avio_tell(pb);
+    klv_encode_ber4_length(pb, size);
 
     // instance id
     mxf_write_local_tag(s, 16, 0x3C0A);
-    mxf_write_uuid(pb, IndexTableSegment, mxf->last_indexed_edit_unit);
+    mxf_write_uuid(pb, IndexTableSegment, start);
 
     // index edit rate
     mxf_write_local_tag(s, 8, 0x3F0B);
@@ -2100,14 +2141,11 @@ static int mxf_write_index_table_segment(AVFormatContext *s)
 
     // index start position
     mxf_write_local_tag(s, 8, 0x3F0C);
-    avio_wb64(pb, mxf->last_indexed_edit_unit);
+    avio_wb64(pb, start);
 
-    // index duration
+    // index duration, 0 if the index table covers whole container
     mxf_write_local_tag(s, 8, 0x3F0D);
-    if (mxf->edit_unit_byte_count)
-        avio_wb64(pb, 0); // index table covers whole container
-    else
-        avio_wb64(pb, mxf->edit_units_count);
+    avio_wb64(pb, duration);
 
     // edit unit byte count
     mxf_write_local_tag(s, 4, 0x3F05);
@@ -2123,47 +2161,88 @@ static int mxf_write_index_table_segment(AVFormatContext *s)
 
     // real slice count - 1
     mxf_write_local_tag(s, 1, 0x3F08);
-    avio_w8(pb, !mxf->edit_unit_byte_count); // only one slice for CBR
+    avio_w8(pb, mxf_index_slice_count(s));
 
     // delta entry array
-    mxf_write_local_tag(s, 8 + (s->nb_streams+1)*6, 0x3F09);
-    avio_wb32(pb, s->nb_streams+1); // num of entries
+    mxf_write_local_tag(s, 8 + mxf_index_delta_count(s)*6, 0x3F09);
+    avio_wb32(pb, mxf_index_delta_count(s)); // num of entries
     avio_wb32(pb, 6);               // size of one entry
-    // write system item delta entry
-    avio_w8(pb, 0);
-    avio_w8(pb, 0); // slice entry
-    avio_wb32(pb, 0); // element delta
+    if (!IS_OPATOM(s)) {
+        // write system item delta entry
+        avio_w8(pb, 0);
+        avio_w8(pb, 0); // slice entry
+        avio_wb32(pb, 0); // element delta
+    }
     // write each stream delta entry
     for (i = 0; i < s->nb_streams; i++) {
         AVStream *st = s->streams[i];
         MXFStreamContext *sc = st->priv_data;
         avio_w8(pb, sc->temporal_reordering);
-        if (sc->temporal_reordering)
-            temporal_reordering = 1;
         if (mxf->edit_unit_byte_count) {
             avio_w8(pb, 0); // slice number
             avio_wb32(pb, sc->slice_offset);
         } else if (i == 0) { // video track
             avio_w8(pb, 0); // slice number
-            avio_wb32(pb, KAG_SIZE); // system item size including klv fill
+            // system item size including klv fill, no system item in OPAtom
+            avio_wb32(pb, IS_OPATOM(s) ? 0 : KAG_SIZE);
         } else { // audio or data track
-            if (!audio_frame_size) {
-                audio_frame_size = sc->frame_size;
-                audio_frame_size += klv_fill_size(audio_frame_size);
-            }
             avio_w8(pb, 1);
-            avio_wb32(pb, (i-1)*audio_frame_size); // element delta
+            avio_wb32(pb, element_delta);
+            element_delta += sc->element_size;
         }
     }
+}
 
-    if (!mxf->edit_unit_byte_count) {
+static void mxf_write_fill(AVIOContext *pb, unsigned size)
+{
+    avio_write(pb, klv_fill_key, 16);
+    size -= 16 + 4;
+    klv_encode_ber4_length(pb, size);
+    ffio_fill(pb, 0, size);
+}
+
+static void mxf_write_klv_fill(AVFormatContext *s)
+{
+    unsigned pad = klv_fill_size(avio_tell(s->pb));
+    if (pad) {
+        mxf_write_fill(s->pb, pad);
+        av_assert1(!(avio_tell(s->pb) & (KAG_SIZE-1)));
+    }
+}
+
+static int mxf_write_index_table_segment(AVFormatContext *s)
+{
+    MXFContext *mxf = s->priv_data;
+    AVIOContext *pb = s->pb;
+    int i, j;
+    int key_index = mxf->last_key_index;
+    int prev_non_b_picture = 0;
+    int err;
+
+    av_log(s, AV_LOG_DEBUG, "edit units count %d\n", mxf->edit_units_count);
+
+    if (!mxf->edit_units_count && !mxf->edit_unit_byte_count)
+        return 0;
+
+    if (mxf->edit_unit_byte_count) {
+        mxf_write_index_table_segment_header(s, mxf->last_indexed_edit_unit, 0);
+    } else {
         MXFStreamContext *sc = s->streams[0]->priv_data;
-        mxf_write_local_tag(s, 8 + mxf->edit_units_count*15, 0x3F0A);
-        avio_wb32(pb, mxf->edit_units_count);  // num of entries
-        avio_wb32(pb, 15);  // size of one entry
 
         for (i = 0; i < mxf->edit_units_count; i++) {
             int temporal_offset = 0;
+
+            // split the index table so that each segment fits 2 byte local set lengths
+            if (!(i % mxf_index_max_entries(s))) {
+                int nb_entries = FFMIN(mxf->edit_units_count - i, mxf_index_max_entries(s));
+                if (i)
+                    mxf_write_klv_fill(s);
+                mxf_write_index_table_segment_header(s, mxf->last_indexed_edit_unit + i,
+                                                     nb_entries);
+                mxf_write_local_tag(s, 8 + nb_entries*mxf_index_entry_size(s), 0x3F0A);
+                avio_wb32(pb, nb_entries);           // num of entries
+                avio_wb32(pb, mxf_index_entry_size(s)); // size of one entry
+            }
 
             if (!(mxf->index_entries[i].flags & 0x33)) { // I-frame
                 sc->max_gop = FFMAX(sc->max_gop, i - mxf->last_key_index);
@@ -2171,7 +2250,7 @@ static int mxf_write_index_table_segment(AVFormatContext *s)
                 key_index = i;
             }
 
-            if (temporal_reordering) {
+            if (sc->temporal_reordering) {
                 int pic_num_in_gop = i - key_index;
                 if (pic_num_in_gop != mxf->index_entries[i].temporal_ref) {
                     for (j = key_index; j < mxf->edit_units_count; j++) {
@@ -2212,10 +2291,8 @@ static int mxf_write_index_table_segment(AVFormatContext *s)
             avio_w8(pb, mxf->index_entries[i].flags);
             // stream offset
             avio_wb64(pb, mxf->index_entries[i].offset);
-            if (s->nb_streams > 1)
+            if (mxf_index_slice_count(s))
                 avio_wb32(pb, mxf->index_entries[i].slice_offset);
-            else
-                avio_wb32(pb, 0);
         }
 
         mxf->last_key_index = key_index - mxf->edit_units_count;
@@ -2223,21 +2300,7 @@ static int mxf_write_index_table_segment(AVFormatContext *s)
         mxf->edit_units_count = 0;
     }
 
-    mxf_update_klv_size(pb, pos);
-
     return 0;
-}
-
-static void mxf_write_klv_fill(AVFormatContext *s)
-{
-    unsigned pad = klv_fill_size(avio_tell(s->pb));
-    if (pad) {
-        avio_write(s->pb, klv_fill_key, 16);
-        pad -= 16 + 4;
-        klv_encode_ber4_length(s->pb, pad);
-        ffio_fill(s->pb, 0, pad);
-        av_assert1(!(avio_tell(s->pb) & (KAG_SIZE-1)));
-    }
 }
 
 static int mxf_write_partition(AVFormatContext *s, int bodysid,
@@ -2247,20 +2310,24 @@ static int mxf_write_partition(AVFormatContext *s, int bodysid,
     MXFContext *mxf = s->priv_data;
     AVIOContext *pb = s->pb;
     int64_t header_byte_count_offset;
-    unsigned index_byte_count = 0;
+    uint64_t index_byte_count = 0;
     uint64_t partition_offset = avio_tell(pb);
     int err;
 
-    if (!mxf->edit_unit_byte_count && mxf->edit_units_count)
-        index_byte_count = 85 + 12+(s->nb_streams+1)*6 +
-            12+mxf->edit_units_count*15;
-    else if (mxf->edit_unit_byte_count && indexsid)
-        index_byte_count = 80;
+    if (!mxf->edit_unit_byte_count && mxf->edit_units_count) {
+        unsigned nb_segments = 1 + (mxf->edit_units_count - 1) / mxf_index_max_entries(s);
+        // key and ber4 length, fixed sets, delta and index entry arrays per segment
+        unsigned segment_header_size = 16 + 4 + mxf_index_header_size(s) + 12;
+        unsigned full_segment_size = segment_header_size + mxf_index_max_entries(s) * mxf_index_entry_size(s);
+        // segments are KAG aligned, the last one by the fill below
+        index_byte_count = (uint64_t)nb_segments * segment_header_size +
+                           (uint64_t)mxf->edit_units_count * mxf_index_entry_size(s) +
+                           (uint64_t)(nb_segments - 1) * klv_fill_size(full_segment_size);
+    } else if (mxf->edit_unit_byte_count && indexsid)
+        index_byte_count = 16 + 4 + mxf_index_header_size(s);
 
-    if (index_byte_count) {
-        index_byte_count += 16 + 4; // add encoded ber4 length
+    if (index_byte_count)
         index_byte_count += klv_fill_size(index_byte_count);
-    }
 
     if (key && !memcmp(key, body_partition_key, 16)) {
         if ((err = av_reallocp_array(&mxf->body_partition_offset, mxf->body_partitions_count + 1,
@@ -2375,6 +2442,8 @@ static int mxf_parse_prores_frame(AVFormatContext *s, AVStream *st, AVPacket *pk
 
     /* frame header color fields, SMPTE RDD 36 */
     if (pkt->size >= 25 && AV_RL32(pkt->data + 4) == AV_RL32("icpf")) {
+        int interlace_mode = (pkt->data[8 + 12] >> 2) & 3;
+
         if (pkt->data[22]) // 0 is unknown
             sc->color_primaries = pkt->data[22];
         /* code 1 covers BT.601, BT.709 and BT.2020, keep a more precise stream value */
@@ -2386,6 +2455,17 @@ static int mxf_parse_prores_frame(AVFormatContext *s, AVStream *st, AVPacket *pk
             sc->color_trc = pkt->data[23];
         if (pkt->data[24]) // 0 is unknown, not RGB
             sc->color_space = pkt->data[24];
+
+        // interlace_mode: 1 top field first, 2 bottom field first,
+        // RDD 44 Table 6 also signals bottom field first with DisplayF2Offset -1.
+        // Fields of a stream marked progressive (PsF) stay a full frame.
+        if (st->codecpar->field_order != AV_FIELD_PROGRESSIVE &&
+            (interlace_mode == 1 || interlace_mode == 2)) {
+            sc->interlaced        = 1;
+            // Field 1 is first in both modes; the offset puts it below field 2 for BFF.
+            sc->field_dominance   = 1;
+            sc->display_f2_offset = -(interlace_mode == 2);
+        }
     }
 
     sc->frame_size = pkt->size;
@@ -2424,12 +2504,12 @@ static int mxf_parse_dnxhd_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt
 {
     MXFContext *mxf = s->priv_data;
     MXFStreamContext *sc = st->priv_data;
-    int i;
+    int i, clv, rgb;
 
     if (mxf->header_written)
         return 1;
 
-    if (pkt->size < 43)
+    if (pkt->size < 0x2d)
         return 0;
 
     sc->cid = AV_RB32(pkt->data + 0x28);
@@ -2453,8 +2533,25 @@ static int mxf_parse_dnxhd_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt
 
     sc->frame_size = pkt->size;
 
-    if (sc->cid == 1270 || sc->cid == 1256)
+    /* RGB color format with 4:4:4 sampling */
+    rgb = (sc->cid == 1270 || sc->cid == 1256) && (pkt->data[0x2c] & 0x41) == 0x41;
+    if (rgb)
         sc->picture_descriptor_key = &mxf_rgba_descriptor_key;
+
+    clv = (pkt->data[0x2c] >> 1) & 3;
+    if (clv < 3) { // in-band color volume, video range
+        static const enum AVColorSpace clv_spaces[3] = {
+            AVCOL_SPC_BT709, AVCOL_SPC_BT2020_NCL, AVCOL_SPC_BT2020_CL,
+        };
+        AVCodecParameters *par = st->codecpar;
+        /* older encoders wrote CLV=0 for any primaries */
+        if (clv && par->color_primaries == AVCOL_PRI_UNSPECIFIED)
+            par->color_primaries = AVCOL_PRI_BT2020;
+        if (par->color_space == AVCOL_SPC_UNSPECIFIED)
+            par->color_space = rgb ? AVCOL_SPC_RGB : clv_spaces[clv];
+        if (rgb && par->color_range == AVCOL_RANGE_UNSPECIFIED)
+            par->color_range = AVCOL_RANGE_MPEG;
+    }
 
     return 1;
 }
@@ -2780,34 +2877,73 @@ static int mxf_parse_ffv1_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt)
     return 1;
 }
 
+/* Position the reader within the first Contiguous Codestream box (T.800, I.5.4). */
+static int mxf_jp2_find_codestream(GetByteContext *g)
+{
+    while (bytestream2_get_bytes_left(g) >= 8) {
+        unsigned int remaining = bytestream2_get_bytes_left(g);
+        uint64_t size = bytestream2_get_be32u(g);
+        uint32_t type = bytestream2_get_be32u(g);
+        unsigned int header_size = 8;
+
+        if (size == 1) {
+            size = bytestream2_get_be64(g);
+            header_size = 16;
+        } else if (!size) {
+            size = remaining;
+        }
+        if (size < header_size || size > remaining)
+            return AVERROR_INVALIDDATA;
+        if (type == MKBETAG('j', 'p', '2', 'c')) {
+            bytestream2_init(g, g->buffer, size - header_size);
+            return 0;
+        }
+        bytestream2_skipu(g, size - header_size);
+    }
+    return AVERROR_INVALIDDATA;
+}
+
 static int mxf_parse_jpeg2000_frame(AVFormatContext *s, AVStream *st, AVPacket *pkt)
 {
     MXFContext *mxf = s->priv_data;
     MXFStreamContext *sc = st->priv_data;
     const AVPixFmtDescriptor *pix_desc = av_pix_fmt_desc_get(st->codecpar->format);
     GetByteContext g;
-    uint32_t j2k_ncomponents;
+    unsigned int j2k_ncomponents;
+    int is_jp2;
 
     if (mxf->header_written)
         return 1;
 
     bytestream2_init(&g,pkt->data,pkt->size);
 
-    while (bytestream2_get_bytes_left(&g) >= 3 && bytestream2_peek_be16(&g) != JPEG2000_SOC)
-        bytestream2_skip(&g, 1);
+    is_jp2 = bytestream2_peek_be64(&g) == 0x0000000c6a502020;
+    if (is_jp2) {
+        if (mxf_jp2_find_codestream(&g) < 0) {
+            av_log(s, AV_LOG_ERROR, "Could not locate JPEG 2000 codestream box\n");
+            return AVERROR_INVALIDDATA;
+        }
+    } else {
+        while (bytestream2_get_bytes_left(&g) >= 3 && bytestream2_peek_be16(&g) != JPEG2000_SOC)
+            bytestream2_skip(&g, 1);
+    }
 
-    if (bytestream2_get_be16u(&g) != JPEG2000_SOC) {
+    if (bytestream2_get_be16(&g) != JPEG2000_SOC) {
         av_log(s, AV_LOG_ERROR, "Mandatory SOC marker is not present\n");
         return AVERROR_INVALIDDATA;
     }
 
     /* Extract useful size information from the SIZ marker */
-    if (bytestream2_get_be16u(&g) != JPEG2000_SIZ) {
+    if (bytestream2_get_be16(&g) != JPEG2000_SIZ) {
         av_log(s, AV_LOG_ERROR, "Mandatory SIZ marker is not present\n");
         return AVERROR_INVALIDDATA;
     }
+    if (bytestream2_get_bytes_left(&g) < 38) {
+        av_log(s, AV_LOG_ERROR, "Truncated JPEG 2000 SIZ header\n");
+        return AVERROR_INVALIDDATA;
+    }
     bytestream2_skip(&g, 2); // Skip Lsiz
-    sc->j2k_info.j2k_cap = bytestream2_get_be16u(&g);
+    sc->j2k_info.j2k_rsiz = bytestream2_get_be16u(&g);
     sc->j2k_info.j2k_xsiz = bytestream2_get_be32u(&g);
     sc->j2k_info.j2k_ysiz = bytestream2_get_be32u(&g);
     sc->j2k_info.j2k_x0siz = bytestream2_get_be32u(&g);
@@ -2817,12 +2953,22 @@ static int mxf_parse_jpeg2000_frame(AVFormatContext *s, AVStream *st, AVPacket *
     sc->j2k_info.j2k_xt0siz = bytestream2_get_be32u(&g);
     sc->j2k_info.j2k_yt0siz = bytestream2_get_be32u(&g);
     j2k_ncomponents = bytestream2_get_be16u(&g);
-    if (j2k_ncomponents != pix_desc->nb_components) {
+    if (!j2k_ncomponents || j2k_ncomponents > sizeof(sc->j2k_info.j2k_comp_desc) / 3) {
+        av_log(s, AV_LOG_ERROR, "Unsupported JPEG 2000 component count: %u\n", j2k_ncomponents);
+        return AVERROR_INVALIDDATA;
+    }
+    /* JP2 component mapping can change the decoded channel count. */
+    if (!is_jp2 && j2k_ncomponents != pix_desc->nb_components) {
         av_log(s, AV_LOG_ERROR, "Incoherence about components image number.\n");
+        return AVERROR_INVALIDDATA;
+    }
+    if (bytestream2_get_bytes_left(&g) < 3 * j2k_ncomponents) {
+        av_log(s, AV_LOG_ERROR, "Truncated JPEG 2000 SIZ component records\n");
         return AVERROR_INVALIDDATA;
     }
     bytestream2_get_bufferu(&g, sc->j2k_info.j2k_comp_desc, 3 * j2k_ncomponents);
 
+    sc->j2k_info.j2k_csiz = j2k_ncomponents;
     sc->frame_size = pkt->size;
     sc->sub_descriptor = JPEG2000SubDescriptor;
 
@@ -3025,9 +3171,22 @@ static int mxf_init(AVFormatContext *s)
     uint8_t present[FF_ARRAY_ELEMS(mxf_essence_container_uls)] = {0};
     int64_t timestamp = 0;
 
-    if (IS_OPATOM(s) && s->nb_streams != 1) {
-        av_log(s, AV_LOG_ERROR, "there must be exactly one stream for mxf opatom\n");
-        return -1;
+    if (IS_OPATOM(s)) {
+        const AVCodecParameters *par;
+
+        if (s->nb_streams != 1) {
+            av_log(s, AV_LOG_ERROR, "there must be exactly one stream for mxf opatom\n");
+            return -1;
+        }
+        par = s->streams[0]->codecpar;
+        // This muxer writes one clip KLV; ProRes and ANC mappings use frame elements.
+        if (par->codec_id == AV_CODEC_ID_PRORES ||
+            (par->codec_type != AVMEDIA_TYPE_VIDEO &&
+             par->codec_type != AVMEDIA_TYPE_AUDIO)) {
+            av_log(s, AV_LOG_ERROR, "%s is not supported in MXF OPAtom\n",
+                   avcodec_get_name(par->codec_id));
+            return AVERROR_PATCHWELCOME;
+        }
     }
 
     if (!av_dict_get(s->metadata, "comment_", NULL, AV_DICT_IGNORE_SUFFIX))
@@ -3165,16 +3324,19 @@ static int mxf_init(AVFormatContext *s)
 
                 mxf->edit_unit_byte_count = (av_get_bits_per_sample(st->codecpar->codec_id) * st->codecpar->ch_layout.nb_channels) >> 3;
                 sc->index = INDEX_WAV;
-            } else {
-                mxf->slice_count = 1;
-                sc->frame_size = st->codecpar->ch_layout.nb_channels *
-                                 av_rescale_rnd(st->codecpar->sample_rate, mxf->time_base.num, mxf->time_base.den, AV_ROUND_UP) *
-                                 av_get_bits_per_sample(st->codecpar->codec_id) / 8;
             }
             snprintf(bsf_arg, sizeof(bsf_arg), "r=%d/%d", mxf->tc.rate.num, mxf->tc.rate.den);
             ret = ff_stream_add_bitstream_filter(st, "pcm_rechunk", bsf_arg);
             if (ret < 0)
                 return ret;
+            if (!IS_D10(s) && !IS_OPATOM(s)) {
+                // pcm_rechunk checked the channel count and frame size
+                int sample_size = st->codecpar->ch_layout.nb_channels *
+                                  (av_get_bits_per_sample(st->codecpar->codec_id) / 8);
+                sc->frame_size = sample_size * av_rescale_rnd(st->codecpar->sample_rate, mxf->time_base.num,
+                                                              mxf->time_base.den, AV_ROUND_UP);
+                sc->element_size = mxf_element_size(sc->frame_size);
+            }
         } else if (st->codecpar->codec_type == AVMEDIA_TYPE_DATA || st->codecpar->codec_id == AV_CODEC_ID_EIA_608) {
             AVDictionaryEntry* e = av_dict_get(st->metadata, "data_type", NULL, 0);
             if ((e && !strcmp(e->value, "vbi_vanc_smpte_436M")) ||
@@ -3218,16 +3380,12 @@ static int mxf_init(AVFormatContext *s)
 
         memcpy(sc->track_essence_element_key, mxf_essence_container_uls[sc->index].element_ul, 15);
         sc->track_essence_element_key[15] = present[sc->index];
-        if (IS_OPATOM(s) && st->codecpar->codec_id == AV_CODEC_ID_DNXHD) {
-            // clip-wrapping requires 0x0D per ST2019-4:2009 or 0x06 per previous version ST2019-4:2008
-            // we choose to use 0x06 instead 0x0D to be compatible with AVID systems
-            // and produce mxf files with the most relevant flavour for opatom
-            sc->track_essence_element_key[14] = 0x06;
-        }
         // ANC element numbers start at 1, ST 436-1
         if (sc->index == INDEX_S436M)
             sc->track_essence_element_key[15]++;
-        PRINT_KEY(s, "track essence element key", sc->track_essence_element_key);
+        if (!IS_OPATOM(s)) {
+            PRINT_KEY(s, "track essence element key", sc->track_essence_element_key);
+        }
 
         if (!present[sc->index])
             mxf->essence_container_count++;
@@ -3366,7 +3524,47 @@ static int mxf_write_opatom_body_partition(AVFormatContext *s)
         return err;
     mxf_write_klv_fill(s);
     avio_write(pb, sc->track_essence_element_key, 16);
-    klv_encode_ber9_length(pb, mxf->body_offset);
+    // 8 byte BER length for clip wrapping, ST 381-3 7.2 and ST 382 6.5.5
+    klv_encode_ber8_length(pb, mxf->body_offset);
+    return 0;
+}
+
+/**
+ * OPAtom essence is written as a single clip wrapped KLV,
+ * use the clip wrapping essence container label and element type.
+ */
+static int mxf_opatom_clip_wrap(AVFormatContext *s)
+{
+    AVStream *st = s->streams[0];
+    MXFStreamContext *sc = st->priv_data;
+    int wrapping_byte, element_type;
+
+    switch (st->codecpar->codec_id) {
+    case AV_CODEC_ID_MPEG2VIDEO: // ST 381-1
+    case AV_CODEC_ID_H264:       // ST 381-3
+        wrapping_byte = 15; element_type = 0x06; break;
+    case AV_CODEC_ID_DVVIDEO:    // ST 383
+        wrapping_byte = 15; element_type = 0x02; break;
+    case AV_CODEC_ID_DNXHD:      // ST 2019-4
+        wrapping_byte = 14; element_type = 0x0D; break;
+    case AV_CODEC_ID_JPEG2000:   // ST 422
+        wrapping_byte = 14; element_type = 0x09; break;
+    case AV_CODEC_ID_FFV1:       // RDD 48
+        wrapping_byte = 14; element_type = 0x1E; break;
+    case AV_CODEC_ID_PCM_S16LE:  // ST 382
+    case AV_CODEC_ID_PCM_S24LE:
+        wrapping_byte = 14; element_type = 0x02; break;
+    default:
+        av_log(s, AV_LOG_ERROR, "%s has no clip wrapping essence container, not supported in OPAtom\n",
+               avcodec_get_name(st->codecpar->codec_id));
+        return AVERROR_PATCHWELCOME;
+    }
+
+    memcpy(sc->clip_container_ul, *sc->container_ul, 16);
+    sc->clip_container_ul[wrapping_byte] = 0x02;
+    sc->container_ul = &sc->clip_container_ul;
+    sc->track_essence_element_key[14] = element_type;
+    PRINT_KEY(s, "track essence element key", sc->track_essence_element_key);
     return 0;
 }
 
@@ -3378,6 +3576,9 @@ static int mxf_write_opatom_packet(AVFormatContext *s, AVPacket *pkt, MXFIndexEn
     int err;
 
     if (!mxf->header_written) {
+        if ((err = mxf_opatom_clip_wrap(s)) < 0)
+            return err;
+
         if ((err = mxf_write_partition(s, 0, 0, header_open_partition_key, 1)) < 0)
             return err;
         mxf_write_klv_fill(s);
@@ -3415,8 +3616,12 @@ static void mxf_compute_edit_unit_byte_count(AVFormatContext *s)
         AVStream *st = s->streams[i];
         MXFStreamContext *sc = st->priv_data;
         sc->slice_offset = mxf->edit_unit_byte_count;
-        mxf->edit_unit_byte_count += 16 + 4 + sc->frame_size;
-        mxf->edit_unit_byte_count += klv_fill_size(mxf->edit_unit_byte_count);
+        // ANC packets have no fixed size, keep a KAG of payload plus the fill
+        if (sc->index == INDEX_S436M)
+            sc->element_size = mxf_element_size(KAG_SIZE - 16 - 4);
+        else if (!sc->element_size)
+            sc->element_size = mxf_element_size(sc->frame_size);
+        mxf->edit_unit_byte_count += sc->element_size;
     }
 }
 
@@ -3427,7 +3632,7 @@ static int mxf_write_packet(AVFormatContext *s, AVPacket *pkt)
     AVStream *st = s->streams[pkt->stream_index];
     MXFStreamContext *sc = st->priv_data;
     MXFIndexEntry ie = {0};
-    int err;
+    int err, pad = 0;
 
     if (!mxf->header_written && pkt->stream_index != 0 &&
         !IS_OPATOM(s)) {
@@ -3476,10 +3681,8 @@ static int mxf_write_packet(AVFormatContext *s, AVPacket *pkt)
             return -1;
         }
     } else if (st->codecpar->codec_id == AV_CODEC_ID_JPEG2000) {
-        if (!mxf_parse_jpeg2000_frame(s, st, pkt)) {
-            av_log(s, AV_LOG_ERROR, "could not get jpeg2000 profile\n");
-            return -1;
-        }
+        if ((err = mxf_parse_jpeg2000_frame(s, st, pkt)) < 0)
+            return err;
     }
 
     // codecs without sequence headers: every key frame is a random access point
@@ -3549,6 +3752,22 @@ static int mxf_write_packet(AVFormatContext *s, AVPacket *pkt)
             mxf->body_offset - mxf->index_entries[mxf->edit_units_count-1].offset;
     }
 
+    // keep fill presence consistent across content packages, ST 379-2 8.3,
+    // and pad to a constant element size
+    if (sc->index != INDEX_D10_AUDIO) {
+        unsigned element_size = sc->element_size ? sc->element_size : mxf_element_size(pkt->size);
+        unsigned max_size = element_size - 2 * (16 + 4);
+
+        if (sc->element_size && sc->frame_size)
+            max_size = FFMIN(max_size, sc->frame_size);
+        if ((unsigned)pkt->size > max_size) {
+            av_log(s, AV_LOG_ERROR, "track %d: packet size %d exceeds %u bytes per edit unit\n",
+                   st->index, pkt->size, max_size);
+            return AVERROR(EINVAL);
+        }
+        pad = element_size - 16 - 4 - pkt->size;
+    }
+
     mxf_write_klv_fill(s);
     avio_write(pb, sc->track_essence_element_key, 16); // write key
     if (IS_D10(s) && st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
@@ -3556,7 +3775,8 @@ static int mxf_write_packet(AVFormatContext *s, AVPacket *pkt)
     } else {
         klv_encode_ber4_length(pb, pkt->size); // write length
         avio_write(pb, pkt->data, pkt->size);
-        mxf->body_offset += 16+4+pkt->size + klv_fill_size(16+4+pkt->size);
+        mxf_write_fill(pb, pad);
+        mxf->body_offset += 16 + 4 + (unsigned)pkt->size + pad;
     }
 
     return 0;
@@ -3599,6 +3819,11 @@ static int mxf_write_footer(AVFormatContext *s)
         (IS_OPATOM(s) && !mxf->body_partition_offset)) {
         /* reason could be invalid options/not supported codec/out of memory */
         return AVERROR_UNKNOWN;
+    }
+
+    if (IS_OPATOM(s) && mxf->body_offset >= (UINT64_C(1) << 56)) {
+        av_log(s, AV_LOG_ERROR, "MXF OPAtom essence exceeds the 8-byte BER length limit\n");
+        return AVERROR(EFBIG);
     }
 
     mxf->duration = mxf->last_indexed_edit_unit + mxf->edit_units_count;
@@ -3914,7 +4139,6 @@ const FFOutputFormat ff_mxf_opatom_muxer = {
     .priv_data_size    = sizeof(MXFContext),
     .p.audio_codec     = AV_CODEC_ID_PCM_S16LE,
     .p.video_codec     = AV_CODEC_ID_DNXHD,
-    .p.subtitle_codec  = AV_CODEC_ID_EIA_608,
     .init              = mxf_init,
     .write_packet      = mxf_write_packet,
     .write_trailer     = mxf_write_footer,

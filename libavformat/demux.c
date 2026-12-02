@@ -1193,6 +1193,77 @@ static void compute_pkt_fields(AVFormatContext *s, AVStream *st,
         pkt->flags |= AV_PKT_FLAG_KEY;
 }
 
+static int64_t ts_to_samples(AVStream *st, int64_t ts)
+{
+    return av_rescale(ts, st->time_base.num * st->codecpar->sample_rate, st->time_base.den);
+}
+
+static int64_t samples_to_ts(AVStream *st, int64_t samples, enum AVRounding rnd)
+{
+    return av_rescale_rnd(samples, st->time_base.den,
+                          st->time_base.num * st->codecpar->sample_rate, rnd);
+}
+
+/**
+ * Samples of a packet past the end trim of the stream.
+ *
+ * @param min_duration known decoded length of the packet, in samples; the
+ *                     packet duration is used when it is longer
+ */
+static int end_trim_padding(AVStream *st, const AVPacket *pkt, int64_t min_duration)
+{
+    const FFStream *sti = ffstream(st);
+    int64_t pts = pkt->pts, duration, sample, end_sample;
+
+    if (!sti->first_discard_sample || pts == AV_NOPTS_VALUE ||
+        st->codecpar->sample_rate <= 0)
+        return 0;
+
+    duration = FFMAX(min_duration, ts_to_samples(st, pkt->duration));
+    if (duration <= 0)
+        return 0;
+
+    sample     = ts_to_samples(st, pts - (is_relative(pts) ? RELATIVE_TS_BASE : 0));
+    end_sample = av_sat_add64(sample, duration);
+    if (end_sample < sti->first_discard_sample || sample >= sti->last_discard_sample)
+        return 0;
+    // On a coarse clock, a full packet can round down to the ticks left.
+    if ((int64_t)st->time_base.num * st->codecpar->sample_rate > st->time_base.den &&
+        sti->first_discard_sample > sample) {
+        int64_t samples_left = sti->first_discard_sample - sample;
+        int64_t ticks_left = samples_to_ts(st, samples_left, AV_ROUND_NEAR_INF);
+        if (samples_to_ts(st, duration, AV_ROUND_DOWN) <= ticks_left) {
+            // An edit ending inside the packet's own duration is a cut, not
+            // rounding. Measure it from the decoded length, which stts rounds.
+            if (pkt->duration > ticks_left && min_duration > samples_left)
+                return min_duration - samples_left;
+            return 0;
+        }
+    }
+    return FFMIN(end_sample - sti->first_discard_sample, duration);
+}
+
+int ff_end_trim_packet(AVStream *st, AVPacket *pkt, int64_t samples)
+{
+    int discard = end_trim_padding(st, pkt, samples);
+    size_t size;
+    uint8_t *side;
+
+    if (!discard || pkt->duration <= 0)
+        return 0;
+
+    side = av_packet_get_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, &size);
+    if (side && size >= 10) {
+        discard = FFMAX(discard, AV_RL32(side + 4));
+    } else {
+        side = av_packet_new_side_data(pkt, AV_PKT_DATA_SKIP_SAMPLES, 10);
+        if (!side)
+            return AVERROR(ENOMEM);
+    }
+    AV_WL32(side + 4, discard);
+    return 0;
+}
+
 /**
  * Parse a packet, add all split parts to parse_queue.
  *
@@ -1254,26 +1325,39 @@ static int parse_packet(AVFormatContext *s, AVPacket *pkt,
 
         got_output = !!out_pkt->size;
 
-        if (pkt->side_data && !out_pkt->side_data) {
-            /* for the first iteration, side_data are simply moved to output.
-             * in case of additional iterations, they are duplicated each time. */
+        if (pkt->side_data && !out_pkt->side_data && !sti->parse_skip_filtered) {
+            /* Move side data to the first output. Later outputs get a copy
+             * with any leading skip removed. */
             if (!pkt_side_data_consumed) {
                 pkt_side_data_consumed = 1;
                 out_pkt->side_data       = pkt->side_data;
                 out_pkt->side_data_elems = pkt->side_data_elems;
             } else for (int i = 0; i < pkt->side_data_elems; i++) {
                 const AVPacketSideData *const src_sd = &pkt->side_data[i];
-                uint8_t *dst_data = av_packet_new_side_data(out_pkt, src_sd->type, src_sd->size);
+                uint8_t *dst_data;
+                int skip_samples = src_sd->type == AV_PKT_DATA_SKIP_SAMPLES &&
+                                   src_sd->size >= 10;
+
+                if (skip_samples && !AV_RL32(src_sd->data + 4)) {
+                    sti->parse_skip_filtered = !got_output;
+                    continue;
+                }
+                dst_data = av_packet_new_side_data(out_pkt, src_sd->type, src_sd->size);
                 if (!dst_data) {
                     ret = AVERROR(ENOMEM);
                     goto fail;
                 }
                 memcpy(dst_data, src_sd->data, src_sd->size);
+                if (skip_samples) {
+                    AV_WL32(dst_data, 0);
+                    dst_data[8] = 0;
+                }
             }
         }
 
         if (!out_pkt->size)
             continue;
+        sti->parse_skip_filtered = 0;
 
         if (pkt->buf && out_pkt->data == pkt->data) {
             /* reference pkt->buf only when out_pkt->data is guaranteed to point
@@ -1349,15 +1433,12 @@ fail:
         pkt->side_data_elems    = 0;
     }
 
-    if (ret < 0)
+    if (ret < 0) {
+        sti->parse_skip_filtered = 0;
         av_packet_unref(out_pkt);
+    }
     av_packet_unref(pkt);
     return ret;
-}
-
-static int64_t ts_to_samples(AVStream *st, int64_t ts)
-{
-    return av_rescale(ts, st->time_base.num * st->codecpar->sample_rate, st->time_base.den);
 }
 
 static int codec_close(AVFormatContext *s, FFStream *sti)
@@ -1504,6 +1585,7 @@ static int read_frame_internal(AVFormatContext *s, AVPacket *pkt)
                    pkt->size, pkt->duration, pkt->flags);
 
         if (sti->need_parsing && !sti->parser && !(s->flags & AVFMT_FLAG_NOPARSE)) {
+            sti->parse_skip_filtered = 0;
             sti->parser = av_parser_init(st->codecpar->codec_id);
             if (!sti->parser) {
                 av_log(s, AV_LOG_VERBOSE, "parser not found for codec "
@@ -1556,16 +1638,7 @@ static int read_frame_internal(AVFormatContext *s, AVPacket *pkt)
     if (ret >= 0) {
         AVStream *const st  = s->streams[pkt->stream_index];
         FFStream *const sti = ffstream(st);
-        int discard_padding = 0;
-        if (sti->first_discard_sample && pkt->pts != AV_NOPTS_VALUE) {
-            int64_t pts = pkt->pts - (is_relative(pkt->pts) ? RELATIVE_TS_BASE : 0);
-            int64_t sample = ts_to_samples(st, pts);
-            int64_t duration = FFMAX(st->codecpar->frame_size, ts_to_samples(st, pkt->duration));
-            int64_t end_sample = av_sat_add64(sample, duration);
-            if (duration > 0 && end_sample >= sti->first_discard_sample &&
-                sample < sti->last_discard_sample)
-                discard_padding = FFMIN(end_sample - sti->first_discard_sample, duration);
-        }
+        int discard_padding = end_trim_padding(st, pkt, st->codecpar->frame_size);
         if (sti->seek_discard) {
             const AVCodecParameters *par = st->codecpar;
 
@@ -2719,6 +2792,7 @@ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options)
         /* check if the caller has overridden the codec id */
         // only for the split stuff
         if (!sti->parser && !(ic->flags & AVFMT_FLAG_NOPARSE) && sti->request_probe <= 0) {
+            sti->parse_skip_filtered = 0;
             sti->parser = av_parser_init(st->codecpar->codec_id);
             if (sti->parser) {
                 if (sti->need_parsing == AVSTREAM_PARSE_HEADERS) {
