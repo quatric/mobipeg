@@ -815,6 +815,54 @@ class NewFormats43(unittest.TestCase):
         psnr = float(log.rsplit("average:", 1)[1].split()[0])
         self.assertGreater(psnr, 30)
 
+    def test_agv_gba_rom(self):
+        out = self.dir / "My_Clip.gba"
+        ffmpeg("-f", "lavfi", "-i", "testsrc2=s=240x160:r=24", "-f", "lavfi",
+               "-i", "sine=r=21024", "-t", "2", "-c:v", "agv", "-g", "24",
+               "-c:a", "pcm_s8", "-ac", "1", "-y", out)
+        data = out.read_bytes()
+        # gbavideo's player stub, its title and auto-play tag, then the stream at 0x10000
+        self.assertEqual(data[0xA0:0xAC], b"MY_CLIP     ")
+        self.assertEqual(data[0xFFD0:0xFFDF], b"My_Clip.gba\0\0\0\0")
+        self.assertEqual(data[0xFFFC:0x10000], b"AUTO")
+        self.assertEqual(sum(data[0xA0:0xBE]) % 256, 0xE7)  # header checksum
+        hdr = struct.unpack("<10I", data[0x10000:0x10028])
+        self.assertEqual((hdr[0], hdr[1], hdr[3]), (0x31564741, 48, 21024))
+        first = struct.unpack("<I", data[0x10028:0x1002C])[0]
+        self.assertEqual(first, 0x80000000 | ((40 + 4 * 48 + 15) & ~15))  # from the header
+        self.assertGreaterEqual(len(data), 0x40010)
+        self.assertNotIn(b"ARV45OK!", data[-16:])
+        n = ffprobe("-count_frames", "-select_streams", "v:0", "-show_entries",
+                    "stream=nb_read_frames", "-of", "csv=p=0", out).stdout.decode()
+        self.assertEqual(n.strip(), "48")
+
+    def test_aga(self):
+        out = self.dir / "t.aga"
+        ffmpeg("-f", "lavfi", "-i", "sine=r=16384:d=4", "-f", "lavfi", "-i",
+               "testsrc2=s=240x160:r=1:d=1", "-map", "0:a", "-map", "1:v",
+               "-c:v", "agv", "-max_frame_bytes", "9600", "-c:a", "pcm_s8",
+               "-ac", "1", "-y", out)
+        data = out.read_bytes()
+        hdr = struct.unpack("<10I", data[:40])
+        self.assertEqual((hdr[0], hdr[1], hdr[2], hdr[3], hdr[6]), (0x31564741, 60, 4, 16384, 1))
+        offs = struct.unpack("<60I", data[40:280])
+        self.assertEqual(set(offs), {0x80000000 | 288})  # every frame shows the cover
+        self.assertEqual(data[-16:-8], b"ARV45OK!")
+        pcm = ffmpeg("-i", out, "-map", "0:a", "-f", "s8", "-").stdout
+        self.assertEqual(len(pcm), 4 * 16384)
+        # no picture: a black cover; a cover over the player's 10 KiB buffer is refused
+        black = self.dir / "b.aga"
+        ffmpeg("-f", "lavfi", "-i", "sine=r=16384:d=1", "-c:a", "pcm_s8", "-ac", "1", "-y", black)
+        b = black.read_bytes()
+        start = struct.unpack("<I", b[40:44])[0] & 0x7FFFFFFF
+        self.assertEqual(b[start:start + 608], bytes([1]) + bytes(607))
+        r = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "sine=r=16384:d=1",
+                            "-f", "lavfi", "-i", "mandelbrot=s=240x160:r=1,noise=alls=40:allf=t",
+                            "-map", "0:a", "-map", "1:v", "-frames:v", "1", "-c:v", "agv",
+                            "-c:a", "pcm_s8", "-ac", "1", "-y", self.dir / "big.aga"],
+                           capture_output=True)
+        self.assertNotEqual(r.returncode, 0)
+
     def test_super_moflex_tracks(self):
         ass = self.dir / "t.ass"
         out = self.dir / "s.moflex"

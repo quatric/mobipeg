@@ -42,10 +42,13 @@ The implementation of Mobiclip support in this software was made possible thanks
   ports of its C reference decoders (`libavcodec/fvmv_ref.c`,
   `libavcodec/fvmv_audio_ref.c`, MIT licence), replacing emulation of the
   cartridge's ARM code under Unicorn.
-* [gbavideo.github.io](https://github.com/gbavideo/gbavideo.github.io) — the GBA
-  Video Studio and EZ-Flash players. mobipeg's AGV1 decoder, encoder, muxer and
-  demuxer follow its player (`decode_agv_frame()`) and its encoder
-  (`agv_batch_encode.py`).
+* [gbavideo.github.io](https://github.com/gbavideo/gbavideo.github.io) by
+  **Kestrel** ([@OkLynx](https://x.com/OkLynx)) — the GBA Video Studio, AGA
+  studio, Universal .GBA Video ROM Encoder and the EZ-Flash players.
+  mobipeg's AGV1 decoder, encoder, muxer and demuxer follow its player
+  (`decode_agv_frame()`) and its encoder (`agv_batch_encode.py`); the `.gba`
+  ROM muxer embeds its player stub and lays the ROM out as its ROM encoder
+  does, and the `.aga` muxer follows `aga_batch_encode.py`.
 
 ## MODS encoder reference
 

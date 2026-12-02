@@ -39,6 +39,8 @@ to `encode`.
 | `flipnote` | 256x192 | DSi Flipnote Studio (`.ppm`), 1-bit dithered, RSA-signed |
 | `flipnote3d` | 320x240 | 3DS Flipnote Studio 3D (`.kwz`), six colours on three layers, dithered; signed when a key is given |
 | `rvid` | 256x192 | RocketVideo (DS), native encoder |
+| `agv` | 240x160 | gbavideo AGV1 `.agv` for the EZ-Flash GBA Video Studio player, 21024 Hz 8-bit PCM |
+| `gba_agv` | 240x160 | The same as a `.gba` ROM with gbavideo's player built in, for any flashcart or emulator (32 MiB at most; 10512 Hz audio past 20 minutes) |
 | `dpg` | 256x192 | MoonShell DPG (DS), MPEG-1 + MP2 |
 | `thp` | source | GameCube/Wii THP, Motion JPEG + `adpcm_thp` |
 | `hvqm4` | 320x240 | Hudson Soft HVQM4 (GameCube/Wii), video only |
@@ -66,6 +68,7 @@ Audio-only outputs (no `input2`, `--scale`/`--keyframes`/etc. don't apply):
 | `btsnd` | Wii U boot sound (fixed 48 kHz stereo PCM) |
 | `wii_photo_m4a` | Wii Photo Channel 1.1 AAC-LC |
 | `3ds_sound` | Nintendo 3DS Sound AAC-LC |
+| `aga` | gbavideo `.aga` for the EZ-Flash GBA audio player: 16384 Hz 8-bit PCM, black cover |
 
 `decode` accepts any of the above, plus decode-only inputs the table in
 README lists as decode-only (the FVMV/Caimans/VX++ GBA Video cartridge
@@ -92,7 +95,8 @@ special to pass, just point it at the file.
 | `bink`, `bink2` | `bink` (mono, default; `adpcm` means the same), `bink_stereo`, `none` |
 | `3ds_camera`, `3ds_camera3d` | `adpcm`, `none` |
 | `thp` | `adpcm`, `none` |
-| `rvid` | `pcm`, `none` |
+| `rvid`, `agv`, `gba_agv` | `pcm`, `none` |
+| `aga` | `pcm` |
 | `fastvideo` | `adpcm`, `none` |
 | `flipnote` | `pcm` (8192 Hz mono), `none` |
 | `flipnote3d` | `pcm` (16364 Hz mono, stored as the note's ADPCM BGM), `none` |

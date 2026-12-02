@@ -15,6 +15,7 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | Flipnote Studio | `.ppm` | Nintendo DS / DSi | ✅ | ✅ |
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
 | AGV1 | `.agv` | Game Boy Advance (EZ-Flash GBA Video Studio player) | ✅ | ✅ |
+| AGV1 GBA ROM | `.gba` | Game Boy Advance (any flashcart or emulator; gbavideo player built in) | ✅ | ✅ |
 | GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | — | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | — | ✅ |
@@ -55,6 +56,7 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | NUS3BANK | `.nus3bank`, `.nus3audio` | Nintendo Wii U / 3DS | ✅ | ✅ |
 | RWAV | `.brwav`, `.rwav` | Nintendo Wii | ✅ | ✅ |
 | SADL | `.sadl` | Nintendo DS (Level-5) | — | ✅ |
+| AGA (gbavideo) | `.aga` | Game Boy Advance (EZ-Flash GBA audio player) | ✅ | ✅ |
 | Wii Photo Channel AAC | `.m4a` | Wii | ✅ | ✅ |
 | Nintendo 3DS Sound AAC | `.m4a` | Nintendo 3DS | ✅ | ✅ |
 
@@ -103,10 +105,13 @@ its output exactly for the same input, which is how they are tested:
 | MOFLEX FastAudio | [MoflexTool](https://github.com/koori0831/MoflexTool) | every audio packet |
 | MOFLEX IMA ADPCM | MoflexTool | every sample code |
 | Flipnote Studio 3D `.kwz` layers | notes saved by Flipnote Studio 3D | the compressed data of a layer that stands alone or skips unchanged tiles in runs, for the same layer contents |
-| AGV1 `.agv` container | [GBA Video Studio](https://gbavideo.github.io) (`agv_batch_encode.py`) | the header, frame table, audio padding and end marker |
+| AGV1 `.agv` container | [GBA Video Studio](https://gbavideo.github.io) by Kestrel (`agv_batch_encode.py`) | the header, frame table, audio padding and end marker |
+| AGV1 `.gba` ROM | gbavideo's Universal .GBA Video ROM Encoder | the whole ROM, for the same frames and PCM |
+| `.aga` | gbavideo's AGA studio (`aga_batch_encode.py`) | the whole file, for the same cover frame and PCM |
 
 AGV1 is the stream the EZ-Flash GBA Video Studio players of
-[gbavideo.github.io](https://gbavideo.github.io) play from an SD card:
+[gbavideo.github.io](https://gbavideo.github.io), made by Kestrel
+([@OkLynx](https://x.com/OkLynx)), play from an SD card:
 240x160 video in 4x4 cells of one, two or four BGR555 colours, and signed
 8-bit mono PCM. `-b:v` gives frames a byte budget (keyframes get the larger
 share, as the Studio's encoder splits it); `-skip_threshold`,
@@ -115,6 +120,24 @@ share, as the Studio's encoder splits it); `-skip_threshold`,
 ```sh
 python3 encode.py agv pcm input.mp4
 ffmpeg -i input.mp4 -vf scale=240:160,fps=24 -c:v agv -g 24 -c:a pcm_s8 -ac 1 -ar 21024 out.agv
+```
+
+The same stream also goes into a `.gba` ROM that plays itself on any
+flashcart or emulator (`agv_gba` muxer, picked by the `.gba` extension):
+gbavideo's player stub, the stream at 0x10000, the file name as the
+cartridge title. Keep it within 32 MiB; `encode.py gba_agv` halves the audio
+rate past 20 minutes, as the web ROM encoder does.
+
+`.aga` is gbavideo's audio format for the same player: 16384 Hz 8-bit PCM
+with one cover picture (at most 9600 bytes, so encode it with
+`-max_frame_bytes 9600`; without one the cover is black) under the player's
+visualizers, which run at `-aga_fps` (15).
+
+```sh
+python3 encode.py gba_agv pcm input.mp4
+ffmpeg -i input.mp4 -vf scale=240:160,fps=24 -c:v agv -g 24 -c:a pcm_s8 -ac 1 -ar 21024 out.gba
+python3 encode.py aga pcm song.flac
+ffmpeg -i song.flac -i cover.png -map 0:a -map 1:v -vf scale=240:160 -c:v agv -max_frame_bytes 9600 -c:a pcm_s8 -ac 1 -ar 16384 out.aga
 ```
 
 A Super MOFLEX holds up to seven extra audio tracks (`--audio2` is
