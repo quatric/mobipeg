@@ -1558,21 +1558,25 @@ def main():
     parser.add_argument(
         "--audio2",
         dest="audio2",
-        default="",
-        help="Super MOFLEX: second audio track file or stream",
+        action="append",
+        default=[],
+        help="Super MOFLEX: extra audio track file (repeatable, up to 7: Audio Track 2..8)",
     )
     parser.add_argument(
         "--lang", dest="lang", default="", help="Primary audio language tag (e.g. eng)"
     )
     parser.add_argument(
-        "--lang2", dest="lang2", default="", help="Second audio language tag (e.g. jpn)"
+        "--lang2",
+        dest="lang2",
+        default="",
+        help="Extra audio language tags, comma-separated in --audio2 order (e.g. jpn,com)",
     )
     parser.add_argument(
         "--srt",
         dest="srt",
         action="append",
         default=[],
-        help="Super MOFLEX: subtitle track (.srt file, repeatable)",
+        help="Super MOFLEX: subtitle track (.srt or .ass file, repeatable; ASS is kept as ASS)",
     )
     parser.add_argument(
         "--poster",
@@ -2681,17 +2685,21 @@ def main():
                 if parsed.lang:
                     enc_opts.extend(["-metadata:s:a:0", f"language={parsed.lang}"])
                 input_cursor = 1
-                if parsed.audio2:
-                    extra_inputs.extend(["-i", parsed.audio2])
+                langs2 = [x.strip() for x in parsed.lang2.split(",")] if parsed.lang2 else []
+                for a_index, a_path in enumerate(parsed.audio2[:7], start=1):
+                    extra_inputs.extend(["-i", a_path])
                     enc_opts.extend(
-                        ["-map", f"{input_cursor}:a:0", "-c:a:1", "pcm_s16le"]
+                        ["-map", f"{input_cursor}:a:0", f"-c:a:{a_index}", "pcm_s16le"]
                     )
-                    if parsed.lang2:
-                        enc_opts.extend(["-metadata:s:a:1", f"language={parsed.lang2}"])
+                    if a_index <= len(langs2) and langs2[a_index - 1]:
+                        enc_opts.extend(
+                            [f"-metadata:s:a:{a_index}", f"language={langs2[a_index - 1]}"]
+                        )
                     input_cursor += 1
                 for srt_index, srt_path in enumerate(parsed.srt):
                     extra_inputs.extend(["-i", srt_path])
-                    enc_opts.extend(["-map", f"{input_cursor}:s:0", "-c:s", "subrip"])
+                    sub_codec = "ass" if srt_path.lower().endswith((".ass", ".ssa")) else "subrip"
+                    enc_opts.extend(["-map", f"{input_cursor}:s:0", f"-c:s:{srt_index}", sub_codec])
                     parts = os.path.basename(srt_path).split(".")
                     if len(parts) >= 3 and len(parts[-2]) in (2, 3):
                         enc_opts.extend(

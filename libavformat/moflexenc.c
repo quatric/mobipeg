@@ -77,6 +77,7 @@
  * output byte-for-byte) but defaults to the retail value. */
 #define MOFLEX_BLOCK_DEFAULT 4096
 #define SEEK_ENTRY_SZ  24
+#define MAX_TR_AUDIO   7         /* the player holds Audio Track 2..8      */
 #define SYNC_INTERVAL  1000000   /* µs between sync points (~1/sec)        */
 
 typedef struct QEntry {
@@ -102,17 +103,23 @@ typedef struct MOFLEXMuxContext {
 
     /* Super MOFLEX (CSXTRA01 trailer) */
     int super_moflex;       /* 0=auto, 1=force */
-    int tr_audio_stream_index;
-    AVIOContext *tr_pcm_dyn;
-    AVIOContext *tr_aud_dyn;
-    int tr_audio_rate;
-    int tr_audio_channels;
-    char tr_audio_lang[5];
+    /* trailer audio: one AUD1 section per track, Audio Track 2..8 in the
+     * player (brainphreak/moflex-studio) */
+    struct {
+        int stream_index;
+        AVIOContext *pcm_dyn;
+        AVIOContext *aud_dyn;
+        int rate;
+        int channels;
+        char lang[5];
+    } tr_aud[MAX_TR_AUDIO];
+    int nb_tr_aud;
 
     struct {
         int stream_index;
         AVIOContext *dyn;
         int cue_index;
+        int ass;        /* kept as ASS: the player tells SRT and ASS apart by content */
         char lang[5];
     } tr_subs[16];
     int nb_tr_subs;
@@ -515,7 +522,7 @@ static int moflex_write_header(AVFormatContext *s)
 
     m->video_stream_index = -1;
     m->audio_stream_index = -1;
-    m->tr_audio_stream_index = -1;
+    m->nb_tr_aud = 0;
     m->art_stream_index = -1;
     m->nb_video = 0;
     m->nb_tr_subs = 0;
@@ -538,9 +545,12 @@ static int moflex_write_header(AVFormatContext *s)
         } else if (t == AVMEDIA_TYPE_AUDIO) {
             if (m->audio_stream_index < 0) {
                 m->audio_stream_index = i;
-            } else if (m->tr_audio_stream_index < 0) {
-                m->tr_audio_stream_index = i;
-            }
+            } else if (m->nb_tr_aud < MAX_TR_AUDIO) {
+                m->tr_aud[m->nb_tr_aud++].stream_index = i;
+            } else
+                av_log(s, AV_LOG_WARNING,
+                       "Super MOFLEX holds at most %d extra audio tracks; ignoring stream %d.\n",
+                       MAX_TR_AUDIO, i);
         } else if (t == AVMEDIA_TYPE_SUBTITLE) {
             if (m->nb_tr_subs < 16) {
                 m->tr_subs[m->nb_tr_subs].stream_index = i;
@@ -549,7 +559,19 @@ static int moflex_write_header(AVFormatContext *s)
                     av_strlcpy(m->tr_subs[m->nb_tr_subs].lang, le->value, sizeof(m->tr_subs[m->nb_tr_subs].lang));
                 else
                     strcpy(m->tr_subs[m->nb_tr_subs].lang, "und");
-                avio_open_dyn_buf(&m->tr_subs[m->nb_tr_subs].dyn);
+                if (avio_open_dyn_buf(&m->tr_subs[m->nb_tr_subs].dyn) < 0)
+                    return AVERROR(ENOMEM);
+                /* ASS/SSA goes in as ASS (script header + Dialogue lines), as
+                 * brainphreak/moflex-studio writes it; anything else as SRT */
+                if ((st->codecpar->codec_id == AV_CODEC_ID_ASS ||
+                     st->codecpar->codec_id == AV_CODEC_ID_SSA) &&
+                    st->codecpar->extradata_size > 0) {
+                    m->tr_subs[m->nb_tr_subs].ass = 1;
+                    avio_write(m->tr_subs[m->nb_tr_subs].dyn, st->codecpar->extradata,
+                               st->codecpar->extradata_size);
+                    if (st->codecpar->extradata[st->codecpar->extradata_size - 1] != '\n')
+                        avio_w8(m->tr_subs[m->nb_tr_subs].dyn, '\n');
+                }
                 m->nb_tr_subs++;
             }
         }
@@ -560,23 +582,24 @@ static int moflex_write_header(AVFormatContext *s)
         return AVERROR(EINVAL);
     }
 
-    if (m->tr_audio_stream_index >= 0) {
-        AVStream *ast = s->streams[m->tr_audio_stream_index];
-        m->tr_audio_rate = ast->codecpar->sample_rate > 0 ? ast->codecpar->sample_rate : 44100;
-        m->tr_audio_channels = ast->codecpar->ch_layout.nb_channels > 0 ? ast->codecpar->ch_layout.nb_channels : 2;
+    for (int k = 0; k < m->nb_tr_aud; k++) {
+        AVStream *ast = s->streams[m->tr_aud[k].stream_index];
+        int ret;
+        m->tr_aud[k].rate = ast->codecpar->sample_rate > 0 ? ast->codecpar->sample_rate : 44100;
+        m->tr_aud[k].channels = ast->codecpar->ch_layout.nb_channels > 0 ? ast->codecpar->ch_layout.nb_channels : 2;
         AVDictionaryEntry *le = av_dict_get(ast->metadata, "language", NULL, 0);
         if (le && le->value && le->value[0])
-            av_strlcpy(m->tr_audio_lang, le->value, sizeof(m->tr_audio_lang));
+            av_strlcpy(m->tr_aud[k].lang, le->value, sizeof(m->tr_aud[k].lang));
         else
-            strcpy(m->tr_audio_lang, "und");
+            strcpy(m->tr_aud[k].lang, "und");
 
-        if (ast->codecpar->codec_id == AV_CODEC_ID_ADPCM_IMA_MOFLEX)
-            avio_open_dyn_buf(&m->tr_aud_dyn);
-        else
-            avio_open_dyn_buf(&m->tr_pcm_dyn);
+        ret = avio_open_dyn_buf(ast->codecpar->codec_id == AV_CODEC_ID_ADPCM_IMA_MOFLEX
+                                ? &m->tr_aud[k].aud_dyn : &m->tr_aud[k].pcm_dyn);
+        if (ret < 0)
+            return ret;
     }
 
-    if (m->tr_audio_stream_index >= 0 || m->nb_tr_subs > 0 || m->art_stream_index >= 0)
+    if (m->nb_tr_aud > 0 || m->nb_tr_subs > 0 || m->art_stream_index >= 0)
         m->super_moflex = 1;
 
     /* EP stream indices follow descriptor order: video(s), data, audio. */
@@ -703,11 +726,13 @@ static int moflex_write_packet(AVFormatContext *s, AVPacket *pkt)
     MOFLEXMuxContext *m = s->priv_data;
     AVStream *st = s->streams[pkt->stream_index];
 
-    if (pkt->stream_index == m->tr_audio_stream_index) {
-        if (m->tr_aud_dyn)
-            avio_write(m->tr_aud_dyn, pkt->data, pkt->size);
-        else if (m->tr_pcm_dyn)
-            avio_write(m->tr_pcm_dyn, pkt->data, pkt->size);
+    for (int k = 0; k < m->nb_tr_aud; k++) {
+        if (pkt->stream_index != m->tr_aud[k].stream_index)
+            continue;
+        if (m->tr_aud[k].aud_dyn)
+            avio_write(m->tr_aud[k].aud_dyn, pkt->data, pkt->size);
+        else if (m->tr_aud[k].pcm_dyn)
+            avio_write(m->tr_aud[k].pcm_dyn, pkt->data, pkt->size);
         return 0;
     }
 
@@ -716,6 +741,25 @@ static int moflex_write_packet(AVFormatContext *s, AVPacket *pkt)
             if (m->tr_subs[k].stream_index == pkt->stream_index && m->tr_subs[k].dyn && pkt->size > 0) {
                 int64_t start_ms = av_rescale_q(pkt->pts, st->time_base, (AVRational){1, 1000});
                 int64_t end_ms   = start_ms + (pkt->duration > 0 ? av_rescale_q(pkt->duration, st->time_base, (AVRational){1, 1000}) : 3000);
+                if (m->tr_subs[k].ass) {
+                    /* packet: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text */
+                    const char *p = memchr(pkt->data, ',', pkt->size), *layer_end;
+                    int64_t cs0 = FFMAX(start_ms, 0) / 10, cs1 = FFMAX(end_ms, 0) / 10;
+                    if (!p)
+                        break;
+                    p++;
+                    layer_end = memchr(p, ',', pkt->data + pkt->size - (const uint8_t *)p);
+                    if (!layer_end)
+                        break;
+                    avio_printf(m->tr_subs[k].dyn, "Dialogue: %.*s,%d:%02d:%02d.%02d,%d:%02d:%02d.%02d",
+                                (int)(layer_end - p), p,
+                                (int)(cs0 / 360000), (int)(cs0 / 6000 % 60), (int)(cs0 / 100 % 60), (int)(cs0 % 100),
+                                (int)(cs1 / 360000), (int)(cs1 / 6000 % 60), (int)(cs1 / 100 % 60), (int)(cs1 % 100));
+                    avio_write(m->tr_subs[k].dyn, layer_end,
+                               pkt->data + pkt->size - (const uint8_t *)layer_end);
+                    avio_w8(m->tr_subs[k].dyn, '\n');
+                    break;
+                }
                 int h1 = (int)(start_ms / 3600000); int m1 = (int)((start_ms % 3600000) / 60000); int s1 = (int)((start_ms % 60000) / 1000); int ms1 = (int)(start_ms % 1000);
                 int h2 = (int)(end_ms / 3600000); int m2 = (int)((end_ms % 3600000) / 60000); int s2 = (int)((end_ms % 60000) / 1000); int ms2 = (int)(end_ms % 1000);
                 avio_printf(m->tr_subs[k].dyn, "%d\r\n%02d:%02d:%02d,%03d --> %02d:%02d:%02d,%03d\r\n",
@@ -1131,20 +1175,20 @@ static int moflex_write_trailer(AVFormatContext *s)
             }
         }
 
-        /* 5. AUD1: Secondary trailer audio */
-        if (m->tr_audio_stream_index >= 0) {
+        /* 5. AUD1: trailer audio, one section per track */
+        for (int t = 0; t < m->nb_tr_aud; t++) {
             uint8_t *aud_bytes = NULL;
             int aud_len = 0;
 
-            if (m->tr_aud_dyn) {
-                aud_len = avio_close_dyn_buf(m->tr_aud_dyn, &aud_bytes);
-                m->tr_aud_dyn = NULL;
-            } else if (m->tr_pcm_dyn) {
+            if (m->tr_aud[t].aud_dyn) {
+                aud_len = avio_close_dyn_buf(m->tr_aud[t].aud_dyn, &aud_bytes);
+                m->tr_aud[t].aud_dyn = NULL;
+            } else if (m->tr_aud[t].pcm_dyn) {
                 uint8_t *pcm_raw = NULL;
-                int pcm_len = avio_close_dyn_buf(m->tr_pcm_dyn, &pcm_raw);
-                m->tr_pcm_dyn = NULL;
+                int pcm_len = avio_close_dyn_buf(m->tr_aud[t].pcm_dyn, &pcm_raw);
+                m->tr_aud[t].pcm_dyn = NULL;
                 if (pcm_len > 0) {
-                    int channels = m->tr_audio_channels > 0 ? m->tr_audio_channels : 2;
+                    int channels = m->tr_aud[t].channels > 0 ? m->tr_aud[t].channels : 2;
                     if (channels > 2) channels = 2;
                     int16_t *pcm = (int16_t *)pcm_raw;
                     int total_samples = pcm_len / (channels * (int)sizeof(int16_t));
@@ -1184,15 +1228,15 @@ static int moflex_write_trailer(AVFormatContext *s)
 
             if (aud_len > 0 && aud_bytes) {
                 char l4[4] = {0};
-                for (int j = 0; j < 3 && m->tr_audio_lang[j]; j++) {
-                    char c = m->tr_audio_lang[j];
+                for (int j = 0; j < 3 && m->tr_aud[t].lang[j]; j++) {
+                    char c = m->tr_aud[t].lang[j];
                     if (c >= 'a' && c <= 'z') c += 'A' - 'a';
                     l4[j] = c;
                 }
                 avio_write(pb, "AUD1", 4);
                 avio_wl32(pb, 12 + aud_len);
-                avio_wl32(pb, m->tr_audio_rate > 0 ? m->tr_audio_rate : 44100);
-                avio_wl16(pb, m->tr_audio_channels > 0 ? m->tr_audio_channels : 2);
+                avio_wl32(pb, m->tr_aud[t].rate > 0 ? m->tr_aud[t].rate : 44100);
+                avio_wl16(pb, m->tr_aud[t].channels > 0 ? m->tr_aud[t].channels : 2);
                 avio_wl16(pb, 1024);
                 avio_write(pb, l4, 4);
                 avio_write(pb, aud_bytes, aud_len);
@@ -1231,17 +1275,18 @@ static void moflex_deinit(AVFormatContext *s)
         av_free(b);
         m->dyn = NULL;
     }
-    if (m->tr_pcm_dyn) {
+    for (int k = 0; k < m->nb_tr_aud; k++) {
         uint8_t *b;
-        avio_close_dyn_buf(m->tr_pcm_dyn, &b);
-        av_free(b);
-        m->tr_pcm_dyn = NULL;
-    }
-    if (m->tr_aud_dyn) {
-        uint8_t *b;
-        avio_close_dyn_buf(m->tr_aud_dyn, &b);
-        av_free(b);
-        m->tr_aud_dyn = NULL;
+        if (m->tr_aud[k].pcm_dyn) {
+            avio_close_dyn_buf(m->tr_aud[k].pcm_dyn, &b);
+            av_free(b);
+            m->tr_aud[k].pcm_dyn = NULL;
+        }
+        if (m->tr_aud[k].aud_dyn) {
+            avio_close_dyn_buf(m->tr_aud[k].aud_dyn, &b);
+            av_free(b);
+            m->tr_aud[k].aud_dyn = NULL;
+        }
     }
     for (int k = 0; k < m->nb_tr_subs; k++) {
         if (m->tr_subs[k].dyn) {
