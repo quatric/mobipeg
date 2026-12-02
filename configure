@@ -2656,6 +2656,7 @@ TYPES_LIST="
     struct_sockaddr_storage
     struct_stat_st_mtim_tv_nsec
     struct_v4l2_frmivalenum_discrete
+    x264_param_t_i_mobiclip
     struct_mfxConfigInterface
 "
 
@@ -3901,7 +3902,7 @@ libx262_encoder_deps="libx262"
 libx262_encoder_select="qpfile"
 libx264_encoder_deps="libx264"
 libx264_encoder_select="atsc_a53 golomb qpfile"
-mobiclip_encoder_deps="libx264"
+mobiclip_encoder_deps="libx264 x264_param_t_i_mobiclip"
 fvmv_decoder_deps="libunicorn"
 fvmv_audio_decoder_deps="libunicorn"
 libx264rgb_encoder_deps="libx264"
@@ -7503,6 +7504,8 @@ enabled libx264           && require_pkg_config libx264 x264 "stdint.h x264.h" x
                              require_cpp_condition libx264 x264.h "X264_BUILD >= 158"; } &&
                              check_cpp_condition libx264_hdr10 x264.h "X264_BUILD >= 163" &&
                              check_cpp_condition libx262 x264.h "X264_MPEG2"
+# mobipeg's x264 (github.com/quatric/x264) adds the MobiClip fields; a stock x264 has none
+enabled libx264           && check_struct "stdint.h x264.h" x264_param_t i_mobiclip
 enabled libunicorn        && require libunicorn unicorn/unicorn.h uc_open -lunicorn
 enabled libx265           && require_pkg_config libx265 x265 x265.h x265_api_get &&
                              require_cpp_condition libx265 x265.h "X265_BUILD >= 89"

@@ -1201,7 +1201,15 @@ static av_cold int X264_init(AVCodecContext *avctx)
             return AVERROR(EINVAL);
         }
 
+#if HAVE_X264_PARAM_T_I_MOBICLIP
     x4->params.i_mobiclip = x4->i_mobiclip;
+#else
+    /* built against a stock x264 (Librett0/vice-lens-ffmpeg) */
+    if (x4->i_mobiclip) {
+        av_log(avctx, AV_LOG_ERROR, "this build's x264 has no MobiClip mode\n");
+        return AVERROR(ENOSYS);
+    }
+#endif
     /* Real Wii .mo keyframes are all encoded with the moflex bit set (verified
      * across every retail/SDK reference clip: frame-header bit1 == 1). The
      * `-c:v mobiclip` path forces it on, but `-c:v libx264 -mobiclip 1` left it
@@ -1210,11 +1218,13 @@ static av_cold int X264_init(AVCodecContext *avctx)
      * explicitly set -moflex). */
     if (x4->b_moflex < 0)
         x4->b_moflex = x4->i_mobiclip ? 1 : 0;
+#if HAVE_X264_PARAM_T_I_MOBICLIP
     x4->params.b_moflex   = x4->b_moflex;
     x4->params.i_mobi_qyx = x4->i_mobi_qyx;
     x4->params.i_mobi_cq_iboost     = x4->i_mobi_cq_iboost;
     x4->params.i_mobi_cq_ithreshold = x4->i_mobi_cq_ithreshold;
     x4->params.i_mobi_cq_interval   = x4->i_mobi_cq_interval;
+#endif
 
     if (avctx->level > 0)
         x4->params.i_level_idc = avctx->level;
