@@ -100,8 +100,13 @@ class SizeBudget(unittest.TestCase):
             self.assertTrue(ok)
             self.assertLessEqual(size, 100_000)
 
+            def always_over(bps):
+                with open(out, "wb") as f:
+                    f.write(b"\0" * 500_000)
+                return True
+
             ok, size, _ = mt.fit_to_size(
-                lambda bps: open(out, "wb").write(b"\0" * 500_000) and True,
+                always_over,
                 out, 100_000, 400_000, attempts=2, log=lambda *_: None,
             )
             self.assertFalse(ok)
