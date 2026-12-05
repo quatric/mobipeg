@@ -34,6 +34,7 @@
 #include "avcodec.h"
 #include "bsf.h"
 #include "codec_internal.h"
+#include "dts_gen.h"
 #include "encode.h"
 #include "hwconfig.h"
 #include "jni.h"
@@ -75,14 +76,17 @@ typedef struct MediaCodecEncContext {
     uint8_t *extradata;
     int extradata_size;
     int eof_sent;
+    int flush_error;
 
     AVFrame *frame;
     AVBSFContext *bsf;
+    FFDTSGen dts_gen;
 
     int bitrate_mode;
     int level;
     int pts_as_dts;
     int extract_extradata;
+    int reorder_delay;
     // Ref. MediaFormat KEY_OPERATING_RATE
     int operating_rate;
     int async_mode;
@@ -398,6 +402,7 @@ static av_cold int mediacodec_init(AVCodecContext *avctx)
     FFAMediaFormat *format = NULL;
     int ret;
     int gop;
+    int delay;
 
     // Init async state first, so we can do cleanup safely on error path.
     ret = mediacodec_init_async_state(avctx);
@@ -555,18 +560,21 @@ static av_cold int mediacodec_init(AVCodecContext *avctx)
         av_log(avctx, AV_LOG_DEBUG, "set level to 0x%x\n", s->level);
         ff_AMediaFormat_setInt32(format, "level", s->level);
     }
-    if (avctx->max_b_frames > 0) {
-        if (avctx->strict_std_compliance > FF_COMPLIANCE_EXPERIMENTAL) {
-            av_log(avctx, AV_LOG_ERROR,
-                    "Enabling B frames will produce packets with no DTS. "
-                    "Use -strict experimental to use it anyway.\n");
-            ret = AVERROR(EINVAL);
-            goto bailout;
-        }
+    if (avctx->max_b_frames > 0)
         ff_AMediaFormat_setInt32(format, "max-bframes", avctx->max_b_frames);
-    }
     if (s->pts_as_dts == -1)
         s->pts_as_dts = avctx->max_b_frames <= 0;
+
+    /* MediaCodec provides no DTS. "max-bframes" limits the B pictures
+     * between two anchors, which bounds the reorder depth.
+     */
+    delay = s->reorder_delay;
+    if (delay == FF_DTS_GEN_DELAY_AUTO)
+        delay = s->pts_as_dts ? 0 : av_clip(avctx->max_b_frames, 0,
+                                            FF_DTS_GEN_DELAY_MAX);
+    if ((ret = ff_dts_gen_init(avctx, &s->dts_gen, delay)) < 0)
+        goto bailout;
+
     if (s->operating_rate > 0)
         ff_AMediaFormat_setInt32(format, "operating-rate", s->operating_rate);
 
@@ -737,8 +745,7 @@ static int mediacodec_receive(AVCodecContext *avctx, AVPacket *pkt)
     }
     memcpy(pkt->data + extradata_size, out_buf + out_info.offset, out_info.size);
     pkt->pts = av_rescale_q(out_info.presentationTimeUs, AV_TIME_BASE_Q, avctx->time_base);
-    if (s->pts_as_dts)
-        pkt->dts = pkt->pts;
+    ff_dts_gen_fill_pkt(avctx, &s->dts_gen, pkt);
     if (out_info.flags & ff_AMediaCodec_getBufferFlagKeyFrame(codec))
         pkt->flags |= AV_PKT_FLAG_KEY;
     ret = 0;
@@ -805,6 +812,7 @@ static int mediacodec_send(AVCodecContext *avctx,
             return ff_AMediaCodec_signalEndOfInputStream(codec);
         }
 
+        ff_dts_gen_record_pts(&s->dts_gen, frame->pts);
         if (frame->data[3])
             av_mediacodec_release_buffer((AVMediaCodecBuffer *)frame->data[3], 1);
         return 0;
@@ -827,6 +835,7 @@ static int mediacodec_send(AVCodecContext *avctx,
         copy_frame_to_buffer(avctx, frame, input_buf, input_size);
 
         pts = av_rescale_q(frame->pts, avctx->time_base, AV_TIME_BASE_Q);
+        ff_dts_gen_record_pts(&s->dts_gen, frame->pts);
     } else {
         flags |= ff_AMediaCodec_getBufferFlagEndOfStream(codec);
         s->eof_sent = 1;
@@ -840,6 +849,9 @@ static int mediacodec_encode(AVCodecContext *avctx, AVPacket *pkt)
 {
     MediaCodecEncContext *s = avctx->priv_data;
     int ret;
+
+    if (s->flush_error < 0)
+        return s->flush_error;
 
     // Return on three case:
     // 1. Serious error
@@ -981,6 +993,7 @@ bailout:
     if (s->eof_sent) {
         s->eof_sent = 0;
         ff_AMediaCodec_flush(s->codec);
+        ff_dts_gen_reset(&s->dts_gen);
     }
     av_bsf_flush(s->bsf);
     av_packet_free(&pkt);
@@ -1003,6 +1016,7 @@ static av_cold int mediacodec_close(AVCodecContext *avctx)
 
     av_bsf_free(&s->bsf);
     av_frame_free(&s->frame);
+    av_freep(&s->extradata);
 
     mediacodec_uninit_async_state(avctx);
 
@@ -1012,10 +1026,41 @@ static av_cold int mediacodec_close(AVCodecContext *avctx)
 static av_cold void mediacodec_flush(AVCodecContext *avctx)
 {
     MediaCodecEncContext *s = avctx->priv_data;
+
     if (s->bsf)
         av_bsf_flush(s->bsf);
     av_frame_unref(s->frame);
-    ff_AMediaCodec_flush(s->codec);
+    ff_dts_gen_reset(&s->dts_gen);
+
+    s->flush_error = ff_AMediaCodec_flush(s->codec);
+    if (s->flush_error < 0) {
+        av_log(avctx, AV_LOG_ERROR, "Failed to flush MediaCodec encoder\n");
+        return;
+    }
+
+    s->eof_sent = 0;
+
+    if (!s->async_mode)
+        return;
+
+    ff_mutex_lock(&s->input_mutex);
+    ff_mutex_lock(&s->output_mutex);
+
+    av_fifo_reset2(s->input_index);
+    av_fifo_reset2(s->async_output);
+    s->encode_status = 0;
+
+    ff_cond_signal(&s->output_cond);
+    ff_cond_signal(&s->input_cond);
+
+    ff_mutex_unlock(&s->output_mutex);
+    ff_mutex_unlock(&s->input_mutex);
+
+    // MediaCodec delivers input buffers only after start().
+    s->flush_error = ff_AMediaCodec_start(s->codec);
+    if (s->flush_error < 0)
+        av_log(avctx, AV_LOG_ERROR,
+               "Failed to resume MediaCodec after async flush\n");
 }
 
 static const AVCodecHWConfigInternal *const mediacodec_hw_configs[] = {
@@ -1056,8 +1101,9 @@ static const FFCodecDefault mediacodec_defaults[] = {
                     0, AV_OPT_TYPE_CONST, {.i64 = BITRATE_MODE_CBR}, 0, 0, VE, .unit = "bitrate_mode" },            \
     { "cbr_fd", "Constant bitrate mode with frame drops",                                                           \
                     0, AV_OPT_TYPE_CONST, {.i64 = BITRATE_MODE_CBR_FD}, 0, 0, VE, .unit = "bitrate_mode" },         \
-    { "pts_as_dts", "Use PTS as DTS. It is enabled automatically if avctx max_b_frames <= 0, "              \
-                    "since most of Android devices don't output B frames by default.",                      \
+    { "pts_as_dts", "Use PTS as DTS when reorder_delay is auto. It is enabled automatically if "            \
+                    "avctx max_b_frames <= 0, since most of Android devices don't output B frames "         \
+                    "by default.",                                                                          \
                     OFFSET(pts_as_dts), AV_OPT_TYPE_BOOL, {.i64 = -1}, -1, 1, VE },                         \
     { "operating_rate", "The desired operating rate that the codec will need to operate at, zero for unspecified",    \
                     OFFSET(operating_rate), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, VE },                  \
@@ -1073,6 +1119,7 @@ static const FFCodecDefault mediacodec_defaults[] = {
                     OFFSET(qp_p_max), AV_OPT_TYPE_INT, {.i64 = -1}, -1, INT_MAX, VE },                      \
     { "qp_b_max", "maximum quantization parameter for B frame",                                             \
                     OFFSET(qp_b_max), AV_OPT_TYPE_INT, {.i64 = -1}, -1, INT_MAX, VE },                      \
+    FF_DTS_GEN_REORDER_DELAY_OPTION(OFFSET(reorder_delay), VE),                                             \
 
 
 #define MEDIACODEC_ENCODER_CLASS(name)              \

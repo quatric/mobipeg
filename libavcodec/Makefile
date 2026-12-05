@@ -44,6 +44,7 @@ OBJS = ac3_parser.o                                                     \
        d3d11va.o                                                        \
        decode.o                                                         \
        dirac.o                                                          \
+       dts_gen.o                                                        \
        dv_profile.o                                                     \
        encode.o                                                         \
        exif.o                                                           \
@@ -169,6 +170,7 @@ OBJS-$(CONFIG_MSMPEG4ENC)              += msmpeg4enc.o msmpeg4.o msmpeg4data.o \
 OBJS-$(CONFIG_MSS34DSP)                += mss34dsp.o jpegquanttables.o
 OBJS-$(CONFIG_PIXBLOCKDSP)             += pixblockdsp.o
 OBJS-$(CONFIG_QPELDSP)                 += qpeldsp.o
+OBJS-$(CONFIG_QPFILE)                  += qpfile_parser.o
 OBJS-$(CONFIG_QSV)                     += qsv.o
 OBJS-$(CONFIG_QSVDEC)                  += qsvdec.o
 OBJS-$(CONFIG_QSVENC)                  += qsvenc.o
@@ -566,8 +568,10 @@ OBJS-$(CONFIG_M2Y1_ENCODER)            += m2y1enc.o
 OBJS-$(CONFIG_ADS_GBA_DECODER)         += adsgbavideo.o adslzma.o
 OBJS-$(CONFIG_ADS_GBA_ENCODER)         += adsgbavideoenc.o adslzma.o adslzmaenc.o
 OBJS-$(CONFIG_GBA_VX_DECODER)          += gbavxdec.o
-OBJS-$(CONFIG_FVMV_DECODER)            += fvmvdec.o
-OBJS-$(CONFIG_FVMV_AUDIO_DECODER)      += fvmvdec.o
+OBJS-$(CONFIG_FVMV_DECODER)            += fvmvdec.o fvmv_ref.o
+OBJS-$(CONFIG_FVMV_AUDIO_DECODER)      += fvmvdec.o fvmv_audio_ref.o
+OBJS-$(CONFIG_AGV_DECODER)             += agvdec.o
+OBJS-$(CONFIG_AGV_ENCODER)             += agvenc.o
 OBJS-$(CONFIG_CAIMANS22_DECODER)       += caimans22dec.o
 OBJS-$(CONFIG_CAIMANSPRO_DECODER)      += caimansprodec.o
 OBJS-$(CONFIG_CAIMANS22_AUDIO_DECODER) += caimans22dec.o adpcm_data.o
@@ -1175,6 +1179,7 @@ SHLIBOBJS-$(CONFIG_PHM_ENCODER)        += float2half.o
 
 # General libavformat dependencies
 OBJS-$(CONFIG_FITS_DEMUXER)            += fits.o
+OBJS-$(CONFIG_MOV_DEMUXER)             += dca.o dca_sample_rate_tab.o
 OBJS-$(CONFIG_TAK_DEMUXER)             += tak.o
 
 # libavformat dependencies for static builds
@@ -1424,6 +1429,7 @@ TESTPROGS = avcodec                                                     \
             bitstream_be                                                \
             bitstream_le                                                \
             codec_desc                                                  \
+            dts_gen                                                     \
             htmlsubtitles                                               \
             jpeg2000dwt                                                 \
             mathops                                                    \
@@ -1442,6 +1448,7 @@ TESTPROGS-$(CONFIG_DXV_ENCODER)           += hashtable
 TESTPROGS-$(CONFIG_MJPEG_ENCODER)         += mjpegenc_huffman
 TESTPROGS-$(CONFIG_MPEGAUDIOHEADER)       += mpegaudiodecheader
 TESTPROGS-$(CONFIG_MPEGVIDEO)             += mpeg12framerate
+TESTPROGS-$(CONFIG_QPFILE)                += qpfile_parser
 TESTPROGS-$(CONFIG_H264_METADATA_BSF)     += h264_levels
 TESTPROGS-$(CONFIG_HEVC_METADATA_BSF)     += h265_levels
 TESTPROGS-$(CONFIG_RANGECODER)            += rangecoder

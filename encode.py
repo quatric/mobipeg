@@ -44,16 +44,42 @@ AUDIO_FORMATS = (
     "btsnd",
     "wii_photo_m4a",
     "3ds_sound",
+    "aga",
+    "brwav",
+    "bfwav",
+    "bcwav",
+    "nus3bank",
 )
 
 # Audio codec each one is written with, keyed by the GUI's "audio" argument.
 # "adpcm" means the format's native ADPCM; "pcm" its uncompressed form.
 AUDIO_FORMAT_CODECS = {
+    # gbavideo's .aga (EZ-Flash GBA audio player): signed 8-bit mono PCM at
+    # the AGA studio's 16384 Hz. 8 bits leave no room for quiet passages, so
+    # the level is evened out and limited first, as the studio does.
+    "aga": {
+        "pcm": [
+            "-c:a",
+            "pcm_s8",
+            "-ar",
+            "16384",
+            "-ac",
+            "1",
+            "-af",
+            "dynaudnorm=f=400:g=21:p=0.92:m=2.2:t=0.04:b=1,alimiter=limit=0.95:level=false",
+        ]
+    },
     "dsp": {"adpcm": ["-c:a", "adpcm_thp"]},
     "brstm": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
     "bfstm": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
     "bcstm": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
     "bns": {"adpcm": ["-c:a", "adpcm_thp"]},
+    # Single-sample wave files (Wii / Wii U / 3DS). The PCM byte order has to
+    # match the container's: big-endian for Wii and Wii U, little for 3DS.
+    "brwav": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
+    "bfwav": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16be_planar"]},
+    "bcwav": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16le_planar"]},
+    "nus3bank": {"adpcm": ["-c:a", "adpcm_thp"], "pcm": ["-c:a", "pcm_s16le"]},
     # AST's ADPCM is AFC, a different DSP-ADPCM flavour with a fixed
     # predictor table -- lower quality than adpcm_thp, but what the format
     # takes.
@@ -96,7 +122,14 @@ AUDIO_FORMAT_CODECS = {
 
 # .bcstm is read by the bfstm demuxer (same layout, different magic), so it
 # has a muxer of its own but no demuxer to name on the way back in.
-AUDIO_FORMAT_DEMUXERS = {"bcstm": "bfstm", "wii_photo_m4a": "mov", "3ds_sound": "mov"}
+AUDIO_FORMAT_DEMUXERS = {
+    "bcstm": "bfstm",
+    "wii_photo_m4a": "mov",
+    "3ds_sound": "mov",
+    "brwav": "rwav",
+    "bfwav": "fwav",
+    "bcwav": "cwav",
+}
 AUDIO_FORMAT_EXTENSIONS = {"wii_photo_m4a": "m4a", "3ds_sound": "m4a"}
 
 # Config
@@ -626,6 +659,31 @@ def topos_codec_opts(fmt, audio, bitrate, quant):
     return opts, aopts
 
 
+TOPOS_MAX_TRACKS = 4  # the player's `track` setting offers 0-3
+
+
+def topos_extra_audio(parsed, first_input):
+    """(input options, map/metadata options) for --audio2 files as Topos audio
+    tracks 1-3. first_input is the index the first extra file will get."""
+    files = parsed.audio2
+    if len(files) > TOPOS_MAX_TRACKS - 1:
+        print(f"warning: Topos plays {TOPOS_MAX_TRACKS} audio tracks; extra --audio2 files ignored")
+        files = files[: TOPOS_MAX_TRACKS - 1]
+    langs = [x.strip() for x in parsed.lang2.split(",")] if parsed.lang2 else []
+    inputs, opts = [], []
+    if parsed.lang:
+        opts += ["-metadata:s:a:0", f"language={parsed.lang}"]
+    for n, path in enumerate(files, start=1):
+        if not os.path.isfile(path):
+            print(f"error: --audio2 file not found: {path}")
+            sys.exit(2)
+        inputs += ["-i", path]
+        opts += ["-map", f"{first_input + n - 1}:a:0"]
+        if n <= len(langs) and langs[n - 1]:
+            opts += [f"-metadata:s:a:{n}", f"language={langs[n - 1]}"]
+    return inputs, opts
+
+
 def resolve_output_stem(output, default_name, outdir):
     """Return the output path (without extension) to encode to.
 
@@ -1147,7 +1205,7 @@ def main():
         "fmt",
         nargs="?",
         default="mo",
-        help="Format (mo, moflex, moflex3d, mods, vx, ty, gba_ads, gba_hydrogen, wii_photo, wii_photo_m4a, nintendo_channel, topos, topos3d, topos_mpeg2, topos3d_mpeg2, mivf, bink, bink2, 3ds_camera, 3ds_camera3d, 3ds_sound, thp, rvid, dpg, hvqm4, fastvideo, factor5, flipnote, flipnote3d) — use 'decode' to decode any supported file including .gba/.mmstr/.3gp/.m4a/.rvid/.h4m/.vid/.ty, 'play' to play one back without writing a file, 'inspect' to run a read-only MOFLEX preflight check on a .moflex, or 'cia' to package an already-encoded .moflex into a 3DS video CIA (see --cia-* flags)",
+        help="Format (mo, moflex, moflex3d, mods, vx, ty, gba_ads, gba_hydrogen, wii_photo, wii_photo_m4a, nintendo_channel, topos, topos3d, topos_mpeg2, topos3d_mpeg2, mivf, bink, bink2, 3ds_camera, 3ds_camera3d, 3ds_sound, thp, rvid, agv, gba_agv, dpg, hvqm4, fastvideo, factor5, flipnote, flipnote3d) — use 'decode' to decode any supported file including .gba/.mmstr/.3gp/.m4a/.rvid/.h4m/.vid/.ty, 'play' to play one back without writing a file, 'inspect' to run a read-only MOFLEX preflight check on a .moflex, or 'cia' to package an already-encoded .moflex into a 3DS video CIA (see --cia-* flags)",
     )
     parser.add_argument(
         "audio",
@@ -1558,21 +1616,25 @@ def main():
     parser.add_argument(
         "--audio2",
         dest="audio2",
-        default="",
-        help="Super MOFLEX: second audio track file or stream",
+        action="append",
+        default=[],
+        help="Super MOFLEX: extra audio track file (repeatable, up to 7: Audio Track 2..8). Topos: extra audio tracks 1-3 (the player's track setting)",
     )
     parser.add_argument(
         "--lang", dest="lang", default="", help="Primary audio language tag (e.g. eng)"
     )
     parser.add_argument(
-        "--lang2", dest="lang2", default="", help="Second audio language tag (e.g. jpn)"
+        "--lang2",
+        dest="lang2",
+        default="",
+        help="Extra audio language tags, comma-separated in --audio2 order (e.g. jpn,com)",
     )
     parser.add_argument(
         "--srt",
         dest="srt",
         action="append",
         default=[],
-        help="Super MOFLEX: subtitle track (.srt file, repeatable)",
+        help="Super MOFLEX: subtitle track (.srt or .ass file, repeatable; ASS is kept as ASS)",
     )
     parser.add_argument(
         "--poster",
@@ -1773,6 +1835,12 @@ def main():
         # encoder + muxer (LZ10 compression lives in libavcodec/rvid.c); no
         # external helper. DS screen is 256x192; source is packed to rgb24.
         mode, dmx, scale, moaud, cvc = "vid", "rvid", "256:192", 0, "rvid"
+    elif fmt in ("agv", "gba_agv"):
+        # AGV1 for the GBA Video Studio / EZ-Flash players (gbavideo.github.io):
+        # 240x160 BGR555 4x4-cell video and signed 8-bit mono PCM. gba_agv
+        # writes it into a .gba ROM with gbavideo's player, which any
+        # flashcart or emulator boots.
+        mode, dmx, scale, moaud, cvc = "vid", "agv", "240:160", 0, "agv"
     elif fmt == "dpg":
         # Nintendo DS DPG (MoonShell): MPEG-1 video + MP2 audio in separate
         # regions of the file. DS screen is 256x192.
@@ -1814,7 +1882,7 @@ def main():
     else:
         print(
             f"unknown format '{fmt}' "
-            f"(play|decode|mo|moflex|moflex3d|mods|vx|ty|gba_ads|gba_hydrogen|wii_photo|wii_photo_m4a|nintendo_channel|topos|topos3d|topos_mpeg2|topos3d_mpeg2|mivf|bink|bink2|3ds_camera|3ds_camera3d|3ds_sound|thp|rvid|dpg|hvqm4|fastvideo|factor5|flipnote|flipnote3d|"
+            f"(play|decode|mo|moflex|moflex3d|mods|vx|ty|gba_ads|gba_hydrogen|wii_photo|wii_photo_m4a|nintendo_channel|topos|topos3d|topos_mpeg2|topos3d_mpeg2|mivf|bink|bink2|3ds_camera|3ds_camera3d|3ds_sound|thp|rvid|agv|gba_agv|dpg|hvqm4|fastvideo|factor5|flipnote|flipnote3d|"
             f"{'|'.join(AUDIO_FORMATS)})"
         )
         sys.exit(2)
@@ -2167,6 +2235,10 @@ def main():
             aud_opts = (
                 [] if audio == "none" else mt.merge_af(["-map", a_sel or "0:a:0?"], af_chain)
             ) + ta
+            if parsed.audio2 and audio != "none":
+                x_in, x_opts = topos_extra_audio(parsed, 2 if dual_file else 1)
+                in_args += x_in
+                aud_opts += x_opts
             codec_opts = ["-c:v", cvc] + tv
         else:
             kf_opts = []
@@ -2197,7 +2269,7 @@ def main():
         )
         chunk_list = None
         jobs = parsed.jobs if parsed.jobs > 0 else default_jobs(fmt)
-        if topos and jobs > 1 and not extra_args:
+        if topos and jobs > 1 and not extra_args and not parsed.audio2:
             lo, hi, unit = chunk_shape(fmt)
             out_fps = output_fps(inp, fmt, fps_ovr)
             plan = plan_chunks(inp, jobs, out_fps, lo, hi, unit or 1)
@@ -2540,6 +2612,7 @@ def main():
     out_ext = {
         "hvqm4": "h4m",
         "fastvideo": "fv",
+        "gba_agv": "gba",
         "gba_ads": "mmstr",
         "gba_hydrogen": "mmstr",
         "wii_photo": "avi",
@@ -2681,17 +2754,21 @@ def main():
                 if parsed.lang:
                     enc_opts.extend(["-metadata:s:a:0", f"language={parsed.lang}"])
                 input_cursor = 1
-                if parsed.audio2:
-                    extra_inputs.extend(["-i", parsed.audio2])
+                langs2 = [x.strip() for x in parsed.lang2.split(",")] if parsed.lang2 else []
+                for a_index, a_path in enumerate(parsed.audio2[:7], start=1):
+                    extra_inputs.extend(["-i", a_path])
                     enc_opts.extend(
-                        ["-map", f"{input_cursor}:a:0", "-c:a:1", "pcm_s16le"]
+                        ["-map", f"{input_cursor}:a:0", f"-c:a:{a_index}", "pcm_s16le"]
                     )
-                    if parsed.lang2:
-                        enc_opts.extend(["-metadata:s:a:1", f"language={parsed.lang2}"])
+                    if a_index <= len(langs2) and langs2[a_index - 1]:
+                        enc_opts.extend(
+                            [f"-metadata:s:a:{a_index}", f"language={langs2[a_index - 1]}"]
+                        )
                     input_cursor += 1
                 for srt_index, srt_path in enumerate(parsed.srt):
                     extra_inputs.extend(["-i", srt_path])
-                    enc_opts.extend(["-map", f"{input_cursor}:s:0", "-c:s", "subrip"])
+                    sub_codec = "ass" if srt_path.lower().endswith((".ass", ".ssa")) else "subrip"
+                    enc_opts.extend(["-map", f"{input_cursor}:s:0", f"-c:s:{srt_index}", sub_codec])
                     parts = os.path.basename(srt_path).split(".")
                     if len(parts) >= 3 and len(parts[-2]) in (2, 3):
                         enc_opts.extend(
@@ -2781,6 +2858,21 @@ def main():
                     "-ac",
                     "2",
                 ]
+            )
+    elif fmt in ("agv", "gba_agv"):
+        # The player seeks to multiples of the keyframe interval: one a second.
+        agv_fps = round(float(Fraction(fps_ovr))) if fps_ovr else 24
+        enc_opts.extend(["-g", str(max(1, agv_fps)), "-r", str(max(1, agv_fps))])
+        if audio == "none":
+            enc_opts.append("-an")
+        else:
+            # A ROM holds 32 MiB: past 20 minutes the web ROM encoder halves
+            # the rate to 10512 Hz (still a whole Timer 0 step).
+            rate = 21024
+            if fmt == "gba_agv" and (probe_duration(inp) or 0) > 1200:
+                rate = 10512
+            enc_opts.extend(
+                ["-c:a", "pcm_s8", "-ac", "1", "-ar", str(audio_rate if audio_rate > 0 else rate)]
             )
     elif fmt == "rvid":
         # RocketVideo: 16bpp (RGB555/565) frames, optional Nintendo LZ10, encoded
@@ -3026,6 +3118,10 @@ def main():
         enc_opts.extend(tv)
         vopt_end = len(enc_opts)
         enc_opts.extend(ta)
+        if parsed.audio2 and audio != "none":
+            x_in, x_opts = topos_extra_audio(parsed, 1)
+            extra_inputs.extend(x_in)
+            enc_opts.extend(["-map", "0:v:0", "-map", a_sel or "0:a:0?"] + x_opts)
     elif fmt == "3ds_camera":
         enc_opts.extend(
             ["-qscale:v", str(vx_quant if vx_quant > 0 else 3), "-pix_fmt", "yuvj420p"]
@@ -3068,6 +3164,9 @@ def main():
         fps_filter = "fps=15"
     elif fmt == "nintendo_channel":
         fps_filter = "fps=25"
+    elif fmt in ("agv", "gba_agv"):
+        # the player runs at whole frame rates; the Studio's default is 24
+        fps_filter = "fps=24"
     elif fmt == "flipnote":
         fps_filter = "fps=12"
     elif fmt in ("factor5", "f5vid"):
@@ -3180,6 +3279,7 @@ def main():
             and mode == "vid"
             and jobs > 1
             and not extra_args
+            and not (fmt in TOPOS_FORMATS and extra_inputs)
             # FastAudio .mods keeps a single keyframe; chunks would add more.
             and not (fmt == "mods" and audio == "fastaudio")
         ):

@@ -291,6 +291,10 @@ def check_decoder_families(gui):
         "*.bns",
         "*.ast",
         "*.btsnd",
+        "*.brwav",
+        "*.bfwav",
+        "*.bcwav",
+        "*.nus3bank",
     ):
         check(ext in exts, "%s is missing from DECODER_FAMILIES" % ext)
     check(
@@ -393,6 +397,15 @@ def check_extras(gui):
     cmd = build(app, "DS Mobiclip .mods")
     check("--super" not in cmd, "mods must not pass --super")
     app.enc_super_var.set(False)
+
+    # --- Topos audio tracks: extra files without the Super MOFLEX switch ---
+    app.enc_audio2_var.set("/tmp/second.wav;/tmp/third.wav;/tmp/fourth.wav;/tmp/fifth.wav")
+    cmd = build(app, "3DS Topos player H.264 .mkv (2D)")
+    check(cmd.count("--audio2") == 3, "topos: expected three --audio2 in %s" % cmd)
+    check("--super" not in cmd, "topos must not pass --super")
+    cmd = build(app, "3DS Mobiclip .mo")
+    check("--audio2" not in cmd, "mo must not pass --audio2")
+    app.enc_audio2_var.set("")
 
     # --- advanced MobiClip options only with the section open ---
     app.enc_minqp_var.set("14")

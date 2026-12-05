@@ -39,6 +39,8 @@ to `encode`.
 | `flipnote` | 256x192 | DSi Flipnote Studio (`.ppm`), 1-bit dithered, RSA-signed |
 | `flipnote3d` | 320x240 | 3DS Flipnote Studio 3D (`.kwz`), six colours on three layers, dithered; signed when a key is given |
 | `rvid` | 256x192 | RocketVideo (DS), native encoder |
+| `agv` | 240x160 | gbavideo AGV1 `.agv` for the EZ-Flash GBA Video Studio player, 21024 Hz 8-bit PCM |
+| `gba_agv` | 240x160 | The same as a `.gba` ROM with gbavideo's player built in, for any flashcart or emulator (32 MiB at most; 10512 Hz audio past 20 minutes) |
 | `dpg` | 256x192 | MoonShell DPG (DS), MPEG-1 + MP2 |
 | `thp` | source | GameCube/Wii THP, Motion JPEG + `adpcm_thp` |
 | `hvqm4` | 320x240 | Hudson Soft HVQM4 (GameCube/Wii), video only |
@@ -64,8 +66,11 @@ Audio-only outputs (no `input2`, `--scale`/`--keyframes`/etc. don't apply):
 | `bns` | Wii banner sound |
 | `ast` | GameCube/Wii AFC ADPCM or PCM |
 | `btsnd` | Wii U boot sound (fixed 48 kHz stereo PCM) |
+| `brwav`, `bfwav`, `bcwav` | Wii / Wii U-Switch / 3DS single-sample wave, ADPCM or PCM |
+| `nus3bank` | Namco NUS3BANK / NUS3AUDIO (Wii U / 3DS), ADPCM or PCM |
 | `wii_photo_m4a` | Wii Photo Channel 1.1 AAC-LC |
 | `3ds_sound` | Nintendo 3DS Sound AAC-LC |
+| `aga` | gbavideo `.aga` for the EZ-Flash GBA audio player: 16384 Hz 8-bit PCM, black cover |
 
 `decode` accepts any of the above, plus decode-only inputs the table in
 README lists as decode-only (the FVMV/Caimans/VX++ GBA Video cartridge
@@ -92,13 +97,15 @@ special to pass, just point it at the file.
 | `bink`, `bink2` | `bink` (mono, default; `adpcm` means the same), `bink_stereo`, `none` |
 | `3ds_camera`, `3ds_camera3d` | `adpcm`, `none` |
 | `thp` | `adpcm`, `none` |
-| `rvid` | `pcm`, `none` |
+| `rvid`, `agv`, `gba_agv` | `pcm`, `none` |
+| `aga` | `pcm` |
 | `fastvideo` | `adpcm`, `none` |
 | `flipnote` | `pcm` (8192 Hz mono), `none` |
 | `flipnote3d` | `pcm` (16364 Hz mono, stored as the note's ADPCM BGM), `none` |
 | `hvqm4`, `gba_ads`, `gba_hydrogen` | `none` (no audio support yet) |
 | `dsp`, `bns` | `adpcm` (the container's only option — no `none`) |
 | `brstm`, `bfstm`, `bcstm`, `ast` | `adpcm`, `pcm` |
+| `brwav`, `bfwav`, `bcwav`, `nus3bank` | `adpcm`, `pcm` |
 | `btsnd` | `pcm` |
 
 ## Common options
@@ -122,6 +129,7 @@ special to pass, just point it at the file.
 | `--list-audio-tracks` | Print the input's audio tracks, numbered for `--audio-track`, and exit. |
 | `--audio-track N` | Encode track `N` (0-based) instead of the container's default. Errors if the input has fewer tracks. |
 | `--audio-offset-ms N` | Shift the audio against the video: positive delays it, negative starts it earlier. |
+| `--audio2 FILE` | Extra audio track, repeatable: Super MOFLEX takes up to 7, Topos up to 3 (tracks 1-3 of its `track` setting). `--lang` labels the first audio and `--lang2 jpn,fra` the extra ones. Topos with extra tracks encodes the video in one piece. |
 | `--normalize-audio` | Measure the chosen track and raise a quiet one so its peak reaches -1 dBFS (at most +24 dB; loud audio is never turned down). Adjusts peak level, not perceived loudness; adds an analysis pass. |
 
 The offset and gain are applied through an `-af` chain, so a format's own audio

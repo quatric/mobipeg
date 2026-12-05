@@ -13,6 +13,43 @@ The implementation of Mobiclip support in this software was made possible thanks
 * [Oldhimaster1's Mobipeg-MOFLEX](https://github.com/Oldhimaster1/Mobipeg-MOFLEX) - **Oldhimaster1** (GBAtemp) made modifications to Mobipeg; the quality profiles, encoding speed choices and several encoder options here follow that fork
 * [MoflexTool](https://github.com/koori0831/MoflexTool) - the FastAudio encoder's analysis and pulse search follow its encoder; its decoders served as a reference for MOFLEX audio and video
 
+## MOFLEX encoder and Super MOFLEX
+
+* [clownsec-moflex-encoder](https://github.com/brainphreak/clownsec-moflex-encoder)
+  by **brainphreak** — the 3D moflex muxer fix in 4.3: a left/right pair
+  shares its left picture's timestamp and a sync point only ever starts on a
+  left picture, as the official encoder writes them (players pair the eyes by
+  timestamp, and a seek could leave them a frame apart). **lenn3** is thanked
+  there for discovering the raw-AVI fix for the official encoder's 99% hang.
+* [Moflex Studio](https://github.com/brainphreak/moflex-studio) by
+  **brainphreak** — the Super MOFLEX trailer layout mobipeg 4.3 follows for
+  several extra audio tracks (one `AUD1` section each, Audio Track 2..8) and
+  for ASS/SSA subtitle tracks kept as ASS.
+
+## Bink 2 and stock x264 builds
+
+* [vice-lens-ffmpeg](https://github.com/Librett0/vice-lens-ffmpeg) by
+  **Librett0** — the Bink 2 fix for movies whose last 32-pixel macroblock
+  column shows 16 pixels or fewer (the 720x1280 clips decoded damaged), and
+  building `libx264.c` against a stock x264 (mobipeg's MobiClip fields are
+  now detected by `configure`).
+
+## Game Boy Advance video
+
+* [gba-video-re](https://github.com/schlarpc/gba-video-re) by **Chaz Schlarp**
+  (schlarpc) — documentation and bit-exact reference decoders for every GBA
+  Video cartridge family. mobipeg's FVMV (Pokémon) video and audio decoders are
+  ports of its C reference decoders (`libavcodec/fvmv_ref.c`,
+  `libavcodec/fvmv_audio_ref.c`, MIT licence), replacing emulation of the
+  cartridge's ARM code under Unicorn.
+* [gbavideo.github.io](https://github.com/gbavideo/gbavideo.github.io) by
+  **Kestrel** ([@OkLynx](https://x.com/OkLynx)) — the GBA Video Studio, AGA
+  studio, Universal .GBA Video ROM Encoder and the EZ-Flash players.
+  mobipeg's AGV1 decoder, encoder, muxer and demuxer follow its player
+  (`decode_agv_frame()`) and its encoder (`agv_batch_encode.py`); the `.gba`
+  ROM muxer embeds its player stub and lays the ROM out as its ROM encoder
+  does, and the `.aga` muxer follows `aga_batch_encode.py`.
+
 ## MODS encoder reference
 
 * **Helwettpackardenterprise** (GBAtemp) - reverse engineered much of the Mobiclip format, and wrote `MODS_Encoder_v43_2`, a verified-accurate C
@@ -65,6 +102,6 @@ The implementation of Mobiclip support in this software was made possible thanks
 ## mobipeg
 
 * **quatric** (<quatricsoftware@gmail.com>) - the mobipeg fork itself: the
-  Mobiclip, ActImagine, FastVideoDS, RVID, GBA Video, HVQM4, Flipnote and
+  Mobiclip, ActImagine, FastVideoDS, RVID, GBA Video, AGV1, HVQM4, Flipnote and
   Nintendo audio encoders, decoders, muxers and demuxers, `encode.py` and the
   GUI.

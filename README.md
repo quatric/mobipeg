@@ -14,7 +14,9 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | — | ✅ |
 | Flipnote Studio | `.ppm` | Nintendo DS / DSi | ✅ | ✅ |
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
-| GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | — | ✅ |
+| AGV1 | `.agv` | Game Boy Advance (EZ-Flash GBA Video Studio player) | ✅ | ✅ |
+| AGV1 GBA ROM | `.gba` | Game Boy Advance (any flashcart or emulator; gbavideo player built in) | ✅ | ✅ |
+| GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | — | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | — | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | — | ✅ |
@@ -54,6 +56,7 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | NUS3BANK | `.nus3bank`, `.nus3audio` | Nintendo Wii U / 3DS | ✅ | ✅ |
 | RWAV | `.brwav`, `.rwav` | Nintendo Wii | ✅ | ✅ |
 | SADL | `.sadl` | Nintendo DS (Level-5) | — | ✅ |
+| AGA (gbavideo) | `.aga` | Game Boy Advance (EZ-Flash GBA audio player) | ✅ | ✅ |
 | Wii Photo Channel AAC | `.m4a` | Wii | ✅ | ✅ |
 | Nintendo 3DS Sound AAC | `.m4a` | Nintendo 3DS | ✅ | ✅ |
 
@@ -89,8 +92,15 @@ ffmpeg -i input.wav -c:a pcm_s16le_planar out.bcwav
 ffmpeg -i sound.bcwav out.wav
 ```
 
-They are FFmpeg-level formats only: `encode.py` and the GUI do not list them
-among their audio targets yet, so use `ffmpeg` directly.
+`encode.py` and the GUI write them as `brwav`, `bfwav` and `bcwav` (`adpcm` or
+`pcm`, with the PCM byte order each console generation expects):
+
+```sh
+python3 encode.py bcwav adpcm input.wav
+python3 encode.py nus3bank pcm input.wav
+```
+
+NUS3BANK / NUS3AUDIO is written the same way (`nus3bank`, `adpcm` or `pcm`).
 
 Several encoders are written against a reference implementation and give
 its output exactly for the same input, which is how they are tested:
@@ -102,6 +112,49 @@ its output exactly for the same input, which is how they are tested:
 | MOFLEX FastAudio | [MoflexTool](https://github.com/koori0831/MoflexTool) | every audio packet |
 | MOFLEX IMA ADPCM | MoflexTool | every sample code |
 | Flipnote Studio 3D `.kwz` layers | notes saved by Flipnote Studio 3D | the compressed data of a layer that stands alone or skips unchanged tiles in runs, for the same layer contents |
+| AGV1 video | [GBA Video Studio](https://gbavideo.github.io) by Kestrel (`agv_batch_encode.py`) | every frame, at the same rate setting |
+| AGV1 `.agv` container | GBA Video Studio | the header, frame table, audio padding and end marker |
+| AGV1 `.gba` ROM | gbavideo's Universal .GBA Video ROM Encoder | the whole ROM, for the same frames and PCM |
+| `.aga` | gbavideo's AGA studio (`aga_batch_encode.py`) | the whole file, for the same cover frame and PCM |
+
+AGV1 is the stream the EZ-Flash GBA Video Studio players of
+[gbavideo.github.io](https://gbavideo.github.io), made by Kestrel
+([@OkLynx](https://x.com/OkLynx)), play from an SD card:
+240x160 video in 4x4 cells of one, two or four BGR555 colours, and signed
+8-bit mono PCM. The encoder is a port of the Studio's and gives its frames
+byte for byte. `-kbps` (or `-b:v`) is the Studio's rate setting, 150 by
+default: it picks the cell thresholds and each frame's byte budget, and is
+not a literal bit rate. `-skip_threshold`, `-solid_threshold` and
+`-mode2_threshold` override the thresholds it picks; `-max_frame_bytes` caps
+every frame.
+
+```sh
+python3 encode.py agv pcm input.mp4
+ffmpeg -i input.mp4 -vf scale=240:160,fps=24 -c:v agv -g 24 -c:a pcm_s8 -ac 1 -ar 21024 out.agv
+```
+
+The same stream also goes into a `.gba` ROM that plays itself on any
+flashcart or emulator (`agv_gba` muxer, picked by the `.gba` extension):
+gbavideo's player stub, the stream at 0x10000, the file name as the
+cartridge title. Keep it within 32 MiB; `encode.py gba_agv` halves the audio
+rate past 20 minutes, as the web ROM encoder does.
+
+`.aga` is gbavideo's audio format for the same player: 16384 Hz 8-bit PCM
+with one cover picture (at most 9600 bytes, so encode it with
+`-max_frame_bytes 9600`; without one the cover is black) under the player's
+visualizers, which run at `-aga_fps` (15).
+
+```sh
+python3 encode.py gba_agv pcm input.mp4
+ffmpeg -i input.mp4 -vf scale=240:160,fps=24 -c:v agv -g 24 -c:a pcm_s8 -ac 1 -ar 21024 out.gba
+python3 encode.py aga pcm song.flac
+ffmpeg -i song.flac -i cover.png -map 0:a -map 1:v -vf scale=240:160 -c:v agv -max_frame_bytes 9600 -c:a pcm_s8 -ac 1 -ar 16384 out.aga
+```
+
+A Super MOFLEX holds up to seven extra audio tracks (`--audio2` is
+repeatable, `--lang2 jpn,com` labels them) and keeps `.ass`/`.ssa`
+subtitles as ASS, which newer players render, as
+[Moflex Studio](https://github.com/brainphreak/moflex-studio) writes them.
 
 Both Flipnote formats are written as well as read. `.ppm` notes are 256x192,
 1-bit and signed with the DSi application's key. `.kwz` notes are 320x240 in
@@ -273,11 +326,18 @@ before cropping. `--quantizer` sets the H.264 CRF (default 14) and
 `--bitrate` replaces the rate on either codec. Audio is 48 kHz stereo `aac`,
 `mp2` or `none`.
 
+The player (1.12.3.4 and later) has a `track` setting that picks one of up to
+four audio tracks. `--audio2 FILE` adds tracks 1 to 3 (repeat it, one file per
+track; `--lang` and `--lang2 jpn,fra` label them), and the GUI takes the files
+in the "Audio tracks" box, separated by `;`. Extra tracks turn the parallel
+video chunking off, so the video encodes in one piece.
+
 ```sh
 python3 encode.py topos aac input.mp4
 python3 encode.py topos3d aac left.mp4 right.mp4
 python3 encode.py topos3d aac movie_sbs.mkv --stereo sbs
 python3 encode.py topos3d_mpeg2 mp2 movie_sbs.mkv --stereo sbs
+python3 encode.py topos aac movie.mkv --audio2 commentary.wav --audio2 dub.wav --lang eng --lang2 com,fra
 ```
 
 ### MIVF 3DS movie player
@@ -542,3 +602,11 @@ Patches should be submitted to [Forgejo](https://code.ffmpeg.org/FFmpeg/FFmpeg/p
 See [https://ffmpeg.org/developer.html](https://ffmpeg.org/developer.html) for more information.
 
 Copyright (c) 2026 quatric
+
+
+---
+
+## Contact
+
+- Email: quatricsoftware@gmail.com
+- Discord: https://discord.gg/GDsUqK498S

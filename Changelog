@@ -1,6 +1,24 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.4.1:
+- AGV1 encoder: now a port of gbavideo's GBA Video Studio encoder and gives its frames byte for byte; -kbps (or -b:v) is the Studio's rate setting (150 by default), the threshold options override what it picks, and keyframes come once a second unless -g says otherwise
+
+version 4.4:
+- Merged FFmpeg master (2026-12-02)
+- AGV1 .gba ROMs (agv_gba muxer, 'gba_agv' in encode.py and the GUI): gbavideo's player built in, so the video plays on any flashcart or emulator; byte for byte the Universal .GBA Video ROM Encoder's ROM for the same frames and audio
+- .aga audio for the EZ-Flash GBA audio player (aga muxer, 'aga' in encode.py and the GUI), laid out as gbavideo's AGA studio writes it; the agv demuxer reads .aga
+- Credits: gbavideo's author, Kestrel (@OkLynx)
+
+version 4.3:
+- Rebased onto FFmpeg master (2026-12-01)
+- Bink 2 (.bk2): movies whose last 32-pixel macroblock column shows 16 pixels or fewer (the 720x1280 phone clips) decode undamaged (from Librett0/vice-lens-ffmpeg)
+- libx264 builds against a stock x264 too; configure detects mobipeg's MobiClip fields and leaves the mobiclip encoder out without them (from Librett0/vice-lens-ffmpeg)
+- MOFLEX 3D: a left/right pair shares its left picture's timestamp and sync points start only on left pictures, so a seek no longer leaves the eyes a frame apart (from brainphreak/clownsec-moflex-encoder)
+- Super MOFLEX: up to seven extra audio tracks (encode.py --audio2 is repeatable, --lang2 takes a comma list; the GUI takes ';'-separated files), and ASS/SSA subtitles are kept as ASS and read back as ASS (after brainphreak/moflex-studio)
+- GBA FVMV (Pokemon GBA Video): video and audio decode natively and bit-exactly, in every build; Unicorn and --enable-libunicorn are no longer needed (ported from schlarpc/gba-video-re)
+- AGV1 (.agv) for the EZ-Flash GBA Video Studio players: encoder, decoder, muxer and demuxer, and an 'agv' format in encode.py and the GUI (from gbavideo/gbavideo.github.io)
+- Credits: brainphreak, Librett0, schlarpc and gbavideo
 version 4.2.1:
 - GUI: the input field takes a web link; yt-dlp (offered on first use, updated before each use) downloads it, then it is encoded
 - GUI: the Queue tab takes links too (Add link...); each is downloaded when its turn comes
@@ -115,6 +133,9 @@ version <next>:
 - PCM PAMF decoder
 - Super Audio CD (SACD) demuxer
 - DSS variable rate SP (format 1) support
+- Added the ability to derive an AMF hwdevice from a Vulkan hwdevice
+- MIGraphX execution provider support for the ONNX Runtime DNN backend
+- VVC decoder supports 14- and 16-bit bitstreams
 
 version 9.1:
 - ASTC image encoding and decoding via libastcenc, with .astc and KTX 1.0 muxers and demuxers

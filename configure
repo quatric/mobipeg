@@ -304,7 +304,6 @@ External library support:
   --enable-libvvenc        enable H.266/VVC encoding via vvenc [no]
   --enable-libwebp         enable WebP encoding via libwebp [no]
   --enable-libx264         enable H.264 encoding via x264 [no]
-  --enable-libunicorn      enable FVMV decoding via Unicorn [no]
   --enable-libx265         enable HEVC encoding via x265 [no]
   --enable-libxeve         enable EVC encoding via libxeve [no]
   --enable-libxeveb        enable EVC encoding via libxeve (Base profile) [no]
@@ -2026,7 +2025,6 @@ EXTERNAL_LIBRARY_GPL_LIST="
     librubberband
     libvidstab
     libx264
-    libunicorn
     libx265
     libxavs
     libxavs2
@@ -2643,6 +2641,7 @@ TYPES_LIST="
     SecPkgContext_KeyingMaterialInfo
     socklen_t
     struct_addrinfo
+    struct_aom_roi_map_ref_frame
     struct_group_source_req
     struct_ip_mreq_source
     struct_ipv6_mreq
@@ -2655,6 +2654,7 @@ TYPES_LIST="
     struct_sockaddr_storage
     struct_stat_st_mtim_tv_nsec
     struct_v4l2_frmivalenum_discrete
+    x264_param_t_i_mobiclip
     struct_mfxConfigInterface
 "
 
@@ -2769,6 +2769,7 @@ CONFIG_EXTRA="
     lgplv3
     libx262
     libx264_hdr10
+    libx264_interlaced_420_8bit
     llauddsp
     llviddsp
     llvidencdsp
@@ -2789,6 +2790,7 @@ CONFIG_EXTRA="
     mss34dsp
     pixblockdsp
     qpeldsp
+    qpfile
     qsv
     qsvdec
     qsvenc
@@ -3295,6 +3297,7 @@ rv20_encoder_select="h263_encoder"
 rv30_decoder_select="golomb h264pred h264qpel mpegvideodec rv34dsp"
 rv40_decoder_select="golomb h264pred h264qpel mpegvideodec rv34dsp"
 rv60_decoder_select="videodsp golomb"
+s302m_decoder_suggest="dolby_e_decoder"
 screenpresso_decoder_deps="zlib"
 shorten_decoder_select="bswapdsp"
 sipr_decoder_select="lsp celp_math"
@@ -3820,7 +3823,7 @@ prores_videotoolbox_encoder_select="videotoolbox_encoder"
 libaom_av1_decoder_deps="libaom"
 libaom_av1_decoder_select="itut_t35"
 libaom_av1_encoder_deps="libaom"
-libaom_av1_encoder_select="extract_extradata_bsf dovi_rpuenc"
+libaom_av1_encoder_select="extract_extradata_bsf dovi_rpuenc qpfile"
 libaribb24_decoder_deps="libaribb24"
 libaribcaption_decoder_deps="libaribcaption"
 libastcenc_encoder_deps="libastcenc"
@@ -3879,7 +3882,7 @@ libspeex_encoder_select="audio_frame_queue"
 libsvtav1_encoder_deps="libsvtav1"
 libsvtjpegxs_encoder_deps="libsvtjpegxs"
 libsvtjpegxs_decoder_deps="libsvtjpegxs"
-libsvtav1_encoder_select="dovi_rpuenc"
+libsvtav1_encoder_select="dovi_rpuenc qpfile"
 libtheora_encoder_deps="libtheora"
 libtwolame_encoder_deps="libtwolame"
 libuavs3d_decoder_deps="libuavs3d"
@@ -3895,11 +3898,10 @@ libvvenc_encoder_deps="libvvenc"
 libwebp_encoder_deps="libwebp"
 libwebp_anim_encoder_deps="libwebp"
 libx262_encoder_deps="libx262"
+libx262_encoder_select="qpfile"
 libx264_encoder_deps="libx264"
-libx264_encoder_select="atsc_a53 golomb"
-mobiclip_encoder_deps="libx264"
-fvmv_decoder_deps="libunicorn"
-fvmv_audio_decoder_deps="libunicorn"
+libx264_encoder_select="atsc_a53 golomb qpfile"
+mobiclip_encoder_deps="libx264 x264_param_t_i_mobiclip"
 libx264rgb_encoder_deps="libx264"
 libx264rgb_encoder_select="libx264_encoder"
 libx265_encoder_deps="libx265"
@@ -3976,7 +3978,7 @@ mlp_demuxer_select="mlp_parser"
 mmf_muxer_select="riffenc"
 mov_demuxer_select="iso_media riffdec"
 mov_demuxer_suggest="iamfdec zlib"
-mov_muxer_select="cbs_apv_lavf cbs_av1_lavf iso_media iso_writer riffenc rtpenc_chain vp9_superframe_bsf aac_adtstoasc_bsf ac3_parser"
+mov_muxer_select="cbs_apv_lavf cbs_av1_lavf dvprofile iso_media iso_writer riffenc rtpenc_chain vp9_superframe_bsf aac_adtstoasc_bsf ac3_parser"
 mov_muxer_suggest="iamfenc"
 mp3_demuxer_select="mpegaudio_parser"
 mp3_muxer_select="mpegaudioheader"
@@ -7295,6 +7297,7 @@ enabled jni               && { [ $target_os = "android" ] && check_headers jni.h
 enabled ladspa            && require_headers "ladspa.h dlfcn.h"
 enabled lcms2             && require_pkg_config lcms2 "lcms2 >= 2.13" lcms2.h cmsCreateContext
 enabled libaom            && require_pkg_config libaom "aom >= 2.0.0" aom/aom_codec.h aom_codec_version
+enabled libaom            && check_struct aom/aomcx.h "struct aom_roi_map" ref_frame
 enabled liboapv           && require_pkg_config liboapv "oapv >= 0.2.0.0" "oapv/oapv.h" oapve_encode
 enabled libaribb24        && { check_pkg_config libaribb24 "aribb24 > 1.0.3" "aribb24/aribb24.h" arib_instance_new ||
                                { enabled gpl && require_pkg_config libaribb24 aribb24 "aribb24/aribb24.h" arib_instance_new; } ||
@@ -7498,7 +7501,11 @@ enabled libx264           && require_pkg_config libx264 x264 "stdint.h x264.h" x
                              require_cpp_condition libx264 x264.h "X264_BUILD >= 158"; } &&
                              check_cpp_condition libx264_hdr10 x264.h "X264_BUILD >= 163" &&
                              check_cpp_condition libx262 x264.h "X264_MPEG2"
-enabled libunicorn        && require libunicorn unicorn/unicorn.h uc_open -lunicorn
+# mobipeg's x264 (github.com/quatric/x264) adds the MobiClip fields; a stock x264 has none
+enabled libx264           && check_struct "stdint.h x264.h" x264_param_t i_mobiclip
+enabled libx264           && check_cpp_condition libx264_interlaced_420_8bit x264.h \
+                             "X264_INTERLACED && (X264_BIT_DEPTH == 0 || X264_BIT_DEPTH == 8) && \
+                             (X264_CHROMA_FORMAT == 0 || X264_CHROMA_FORMAT == X264_CSP_I420)"
 enabled libx265           && require_pkg_config libx265 x265 x265.h x265_api_get &&
                              require_cpp_condition libx265 x265.h "X265_BUILD >= 89"
 enabled libxavs           && require libxavs "stdint.h xavs.h" xavs_encoder_encode "-lxavs $pthreads_extralibs $libm_extralibs"
