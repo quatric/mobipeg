@@ -67,6 +67,7 @@ for t in ffmpeg ffprobe; do
 done
 cp "$SRC/encode.py" "$SRC/mobipeg_tools.py" "$SRC/encode_gui.py" "$DIST/py/"
 cp "$SRC/logo.png" "$DIST/"
+cp "$SRC/logo.ico" "$DIST/favicon.ico"  # the Mobiclip "m", as in the GUI
 # Pyodide is served from the same origin: cross-origin isolation blocks CDN scripts.
 if [ ! -f "$BUILD/pyodide-$PYODIDE_VERSION/pyodide.js" ]; then
   mkdir -p "$BUILD/pyodide-$PYODIDE_VERSION"
