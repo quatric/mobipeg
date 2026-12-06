@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Build mobipeg's ffmpeg + ffprobe (with the quatric x264 fork, which carries
+# the Mobiclip encoder) to WebAssembly, and assemble the static site in
+# web/dist.  Needs emsdk on PATH (emcc, emconfigure, emmake).
+# ffmpeg's CLI needs threads, so this is a pthreads build: the page must be
+# cross-origin isolated (web/site/coi.js arranges that on static hosting).
+#   web/build-wasm.sh [build-dir]
+set -euo pipefail
+
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD="${1:-$SRC/web/build}"
+DEPS="$BUILD/deps"
+JOBS="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+PYODIDE_VERSION="0.29.0"
+mkdir -p "$BUILD" "$DEPS" "$BUILD/tmp"
+export TMPDIR="$BUILD/tmp"
+
+# ── x264 (quatric fork) ────────────────────────────────────────────────────
+if [ ! -f "$DEPS/lib/libx264.a" ]; then
+  rm -rf "$BUILD/x264"
+  git clone --depth=1 https://github.com/quatric/x264.git "$BUILD/x264"
+  (cd "$BUILD/x264" &&
+    emconfigure ./configure --prefix="$DEPS" --host=i686-gnu \
+      --enable-static --disable-cli --disable-asm --disable-thread \
+      --disable-opencl --extra-cflags="-O3 -pthread" &&
+    emmake make -j"$JOBS" && emmake make install)
+fi
+
+# ── ffmpeg / ffprobe ───────────────────────────────────────────────────────
+mkdir -p "$BUILD/ffmpeg"
+cd "$BUILD/ffmpeg"
+if [ ! -f ffbuild/config.mak ]; then
+  EM_PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" PKG_CONFIG_PATH="$DEPS/lib/pkgconfig" emconfigure "$SRC/configure" \
+    --target-os=none --arch=x86_32 --enable-cross-compile \
+    --cc=emcc --cxx=em++ --objcc=emcc --dep-cc=emcc \
+    --ar=emar --ranlib=emranlib --nm=emnm \
+    --disable-asm --disable-inline-asm --disable-x86asm --disable-stripping \
+    --disable-autodetect --enable-pthreads --disable-w32threads --disable-os2threads \
+    --disable-network --disable-doc --disable-debug --disable-ffplay \
+    --enable-gpl --enable-version3 --enable-libx264 \
+    --pkg-config-flags="--static" \
+    --extra-cflags="-O3 -pthread -I$DEPS/include" \
+    --extra-ldflags="-L$DEPS/lib -O3 -pthread"
+  # Program-only link flags (configure's own test links must stay plain), and
+  # emit ffmpeg_g.js + ffmpeg_g.wasm rather than an extension-less file.
+  sed -i.bak 's/^EXESUF=.*/EXESUF=.js/' ffbuild/config.mak
+  echo "LDEXEFLAGS += -sMODULARIZE -sEXPORT_NAME=createMobipeg -sEXIT_RUNTIME=1 \
+-sPROXY_TO_PTHREAD -sPTHREAD_POOL_SIZE=4 -sALLOW_MEMORY_GROWTH -sINITIAL_MEMORY=64MB \
+-sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=5MB -sENVIRONMENT=worker -sFORCE_FILESYSTEM \
+-sEXPORTED_RUNTIME_METHODS=FS" \
+    >> ffbuild/config.mak
+fi
+emmake make -j"$JOBS"
+
+# ── site ───────────────────────────────────────────────────────────────────
+DIST="$SRC/web/dist"
+rm -rf "$DIST"
+mkdir -p "$DIST/py"
+cp "$SRC"/web/site/* "$DIST/"
+cp ffmpeg_g.js ffmpeg_g.wasm ffprobe_g.js ffprobe_g.wasm "$DIST/"
+# Both tools run from tool.js, so their pthread workers must load their own
+# script, not the worker's URL; emscripten's loader only looks at the latter.
+for t in ffmpeg ffprobe; do
+  grep -q '_scriptName=self.location.href' "$DIST/${t}_g.js"
+  sed -i.bak 's/_scriptName=self.location.href/_scriptName=Module["mainScriptUrlOrBlob"]||self.location.href/' "$DIST/${t}_g.js"
+  rm "$DIST/${t}_g.js.bak"
+done
+cp "$SRC/encode.py" "$SRC/mobipeg_tools.py" "$SRC/encode_gui.py" "$DIST/py/"
+cp "$SRC/logo.png" "$DIST/"
+# Pyodide is served from the same origin: cross-origin isolation blocks CDN scripts.
+if [ ! -f "$BUILD/pyodide-$PYODIDE_VERSION/pyodide.js" ]; then
+  mkdir -p "$BUILD/pyodide-$PYODIDE_VERSION"
+  curl -fsSL "https://github.com/pyodide/pyodide/releases/download/$PYODIDE_VERSION/pyodide-core-$PYODIDE_VERSION.tar.bz2" |
+    tar -xj -C "$BUILD/pyodide-$PYODIDE_VERSION" --strip-components=1
+fi
+mkdir -p "$DIST/pyodide"
+cp "$BUILD/pyodide-$PYODIDE_VERSION"/{pyodide.js,pyodide.asm.js,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$DIST/pyodide/"
+git -C "$SRC" rev-parse --short HEAD > "$DIST/version.txt" 2>/dev/null || true
+echo "site in $DIST"

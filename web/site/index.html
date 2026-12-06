@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mobipeg — Mobiclip and Nintendo video encoder in your browser</title>
+<meta name="description" content="Encode and decode Wii, 3DS, DS and GBA video and audio formats (Mobiclip .mo, .moflex, .mods, THP, Flipnote and more) in your browser. Files never leave your computer.">
+<link rel="icon" href="logo.png">
+<link rel="stylesheet" href="style.css">
+<script src="coi.js"></script>
+<script>document.documentElement.dataset.theme = localStorage.getItem("theme") || "auto";</script>
+</head>
+<body>
+<header>
+  <img src="logo.png" alt="" width="40" height="40">
+  <div class="title">
+    <h1>mobipeg</h1>
+    <span class="sub">Mobiclip and Nintendo formats, encoded in your browser. Files never leave your computer.</span>
+  </div>
+  <div class="spacer"></div>
+  <span id="version" class="muted"></span>
+  <button id="theme" class="icon" title="Theme: auto" aria-label="Switch colour theme">◐</button>
+  <a class="icon" href="https://github.com/quatric/mobipeg" title="Source on GitHub" aria-label="Source on GitHub">
+    <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+  </a>
+</header>
+
+<main>
+  <nav class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="encode">Encode</button>
+    <button role="tab" aria-selected="false" data-tab="decode">Decode</button>
+    <button role="tab" aria-selected="false" data-tab="inspect">Inspect</button>
+  </nav>
+
+  <!-- ENCODE -->
+  <section class="panel" data-panel="encode">
+    <fieldset>
+      <legend>Source and audio</legend>
+      <div class="grid">
+        <label for="enc-in">Input file:</label>
+        <div class="drop" data-for="enc-in"><input type="file" id="enc-in"><span>Drop a file here or click to choose</span></div>
+        <label for="enc-in2" class="stereo">Right eye (3D):</label>
+        <div class="drop stereo" data-for="enc-in2"><input type="file" id="enc-in2"><span>optional — leave empty to split one packed 3D source</span></div>
+        <label for="enc-fmt">Format:</label>
+        <select id="enc-fmt"></select>
+        <label for="enc-audio">Audio codec:</label>
+        <select id="enc-audio"></select>
+      </div>
+    </fieldset>
+
+    <fieldset class="video-only">
+      <legend>Picture</legend>
+      <div class="grid">
+        <label for="enc-scale">Scale (e.g. 384x288):</label>
+        <input id="enc-scale" placeholder="format default">
+        <label for="enc-fps">FPS (blank = source):</label>
+        <input id="enc-fps" placeholder="e.g. 15 or 30000/1001">
+        <label for="enc-keyframes">Keyframes (0 = auto):</label>
+        <input id="enc-keyframes" type="number" min="0" value="0">
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Output and speed</legend>
+      <div class="grid">
+        <label for="enc-arate">Audio rate (Hz, 0 = source):</label>
+        <input id="enc-arate" type="number" min="0" value="0">
+        <label for="enc-qp" class="mobi">Quantizer / QP (0 = default):</label>
+        <input id="enc-qp" class="mobi" type="number" min="0" value="0">
+        <label for="enc-bitrate" class="mobi">Bitrate (e.g. 700k, blank = QP):</label>
+        <input id="enc-bitrate" class="mobi" placeholder="">
+        <span class="mobi"></span>
+        <label class="check mobi"><input type="checkbox" id="enc-2pass"> Two-pass rate control (needs a bitrate)</label>
+        <label for="enc-ffargs">Extra FFmpeg parameters:</label>
+        <div><input id="enc-ffargs" placeholder="-t 5 -af volume=0.5"><small>passed to ffmpeg verbatim, after the settings above</small></div>
+        <label for="enc-extra">Extra encode.py options:</label>
+        <div><input id="enc-extra" placeholder="--hq --mobi-subme 7"><small>any flag from <a href="#" data-help>encode.py --help</a></small></div>
+      </div>
+    </fieldset>
+
+    <div class="actions">
+      <button class="primary" id="enc-run" disabled>▶ Run Encoding</button>
+      <button id="enc-copy" title="Copy the equivalent encode.py command">Copy command</button>
+    </div>
+  </section>
+
+  <!-- DECODE -->
+  <section class="panel" data-panel="decode" hidden>
+    <fieldset>
+      <legend>Decode to .mp4 / .wav</legend>
+      <div class="grid">
+        <label for="dec-in">Input file:</label>
+        <div class="drop" data-for="dec-in"><input type="file" id="dec-in"><span>Drop any supported file (.mo, .moflex, .mods, .thp, .gba, .ppm, .brstm…)</span></div>
+        <label for="dec-eyes">3D output:</label>
+        <select id="dec-eyes"><option value="">default</option><option>both</option><option>left</option><option>right</option><option>packed</option></select>
+        <label for="dec-ffargs">Extra FFmpeg parameters:</label>
+        <input id="dec-ffargs" placeholder="-t 10">
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button class="primary" id="dec-run" disabled>▶ Run Decoding</button>
+      <button id="dec-copy">Copy command</button>
+    </div>
+  </section>
+
+  <!-- INSPECT -->
+  <section class="panel" data-panel="inspect" hidden>
+    <fieldset>
+      <legend>MOFLEX preflight (read-only)</legend>
+      <div class="grid">
+        <label for="ins-in">Input .moflex:</label>
+        <div class="drop" data-for="ins-in"><input type="file" id="ins-in" accept=".moflex"><span>Drop a .moflex to check</span></div>
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button class="primary" id="ins-run" disabled>▶ Inspect</button>
+    </div>
+  </section>
+
+  <section id="results" hidden>
+    <h2>Output</h2>
+    <ul id="outputs"></ul>
+    <video id="preview" controls hidden></video>
+  </section>
+
+  <div class="status"><span id="status-dot"></span><span id="status">Starting…</span><progress id="busy" hidden></progress><button id="stop" class="stop" hidden>■ Stop</button></div>
+  <div class="console-head"><span>Console Output:</span><button id="clear" class="link">Clear</button></div>
+  <pre id="console" aria-live="polite"></pre>
+</main>
+
+<footer class="muted">
+  Runs <a href="https://github.com/quatric/mobipeg">mobipeg</a>'s own encode.py and ffmpeg, compiled to WebAssembly from the latest commit.
+  Everything happens on your device. Large or long videos are slower than the desktop app.
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

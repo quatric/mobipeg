@@ -1,0 +1,150 @@
+/* Light by default, dark when the OS asks or the toggle says so.
+   Colours follow the desktop GUI: accent #2f7fd8, console #1e1e1e/#cccccc. */
+:root {
+  --accent: #2f7fd8;
+  --accent-hover: #2569b8;
+  --ok: #1a7f37;
+  --fail: #cf222e;
+  --bg: #ececec;
+  --panel: #f6f6f6;
+  --field: #ffffff;
+  --text: #1d1d1f;
+  --muted: #6e6e73;
+  --border: #c8c8cc;
+  --drop: #fafafa;
+  --console-bg: #1e1e1e;
+  --console-fg: #cccccc;
+  --console-border: #3a3a3a;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --accent: #4a90e2;
+  --accent-hover: #6aa5ea;
+  --ok: #3fb950;
+  --fail: #f85149;
+  --bg: #1f1f1f;
+  --panel: #2a2a2a;
+  --field: #333336;
+  --text: #e6e6e6;
+  --muted: #9a9aa0;
+  --border: #46464a;
+  --drop: #2f2f31;
+  --console-bg: #141414;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    --accent: #4a90e2;
+    --accent-hover: #6aa5ea;
+    --ok: #3fb950;
+    --fail: #f85149;
+    --bg: #1f1f1f;
+    --panel: #2a2a2a;
+    --field: #333336;
+    --text: #e6e6e6;
+    --muted: #9a9aa0;
+    --border: #46464a;
+    --drop: #2f2f31;
+    --console-bg: #141414;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+a { color: var(--accent); }
+.muted { color: var(--muted); }
+[hidden] { display: none !important; }
+
+header {
+  display: flex; align-items: center; gap: 12px;
+  max-width: 900px; margin: 0 auto; padding: 18px 20px 6px;
+}
+header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+header .sub { color: var(--muted); font-size: 12px; }
+header .spacer { flex: 1; }
+.icon {
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--field); color: var(--text); text-decoration: none; font-size: 15px; cursor: pointer;
+}
+.icon:hover { border-color: var(--accent); }
+
+main { max-width: 900px; margin: 0 auto; padding: 0 20px; }
+
+/* flat tabs, 3px accent underline like gui_extras.FlatTabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-top: 10px; }
+.tabs button {
+  background: none; border: 0; border-bottom: 3px solid transparent;
+  padding: 8px 14px 6px; font: inherit; color: var(--muted); cursor: pointer;
+}
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.tabs button:hover { color: var(--text); }
+
+.panel { background: var(--panel); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 8px 8px; padding: 12px 16px 16px; }
+fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 10px 0; padding: 8px 14px 12px; }
+legend { padding: 0 6px; font-weight: 600; }
+.grid { display: grid; grid-template-columns: 210px 1fr; gap: 8px 12px; align-items: center; }
+.grid > label { text-align: right; color: var(--text); }
+.grid small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.grid .check { text-align: left; }
+@media (max-width: 640px) {
+  .grid { grid-template-columns: 1fr; }
+  .grid > label { text-align: left; }
+}
+
+input:not([type=checkbox]):not([type=file]), select {
+  width: 100%; font: inherit; color: var(--text);
+  background: var(--field); border: 1px solid var(--border); border-radius: 5px; padding: 5px 8px;
+}
+input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.drop {
+  position: relative; border: 1.5px dashed var(--border); border-radius: 6px; background: var(--drop);
+  padding: 10px 12px; color: var(--muted); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.drop.over, .drop:hover { border-color: var(--accent); }
+.drop.has { color: var(--text); border-style: solid; }
+
+.actions { display: flex; gap: 8px; margin-top: 12px; }
+button { font: inherit; }
+.actions button {
+  padding: 7px 16px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--field); color: var(--text); cursor: pointer;
+}
+.actions button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.actions button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.actions button:disabled { opacity: .5; cursor: default; }
+button.link { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0; }
+
+#results { margin-top: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 16px; }
+#results h2 { font-size: 14px; margin: 0 0 6px; }
+#outputs { margin: 0; padding-left: 18px; }
+#outputs li { margin: 3px 0; }
+#preview { display: block; margin-top: 10px; max-width: 100%; max-height: 360px; background: #000; border-radius: 4px; }
+
+.status { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+#status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.status.ok #status-dot { background: var(--ok); }
+.status.fail #status-dot { background: var(--fail); }
+.status.busy #status-dot { background: var(--accent); }
+.status progress { flex: 1; max-width: 200px; height: 6px; accent-color: var(--accent); }
+.stop { margin-left: auto; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--fail); background: none; color: var(--fail); cursor: pointer; }
+.console-head { display: flex; justify-content: space-between; margin-top: 8px; }
+#console {
+  height: 260px; overflow: auto; margin: 4px 0 0; padding: 8px 10px; white-space: pre-wrap; word-break: break-all;
+  background: var(--console-bg); color: var(--console-fg); border: 1px solid var(--console-border); border-radius: 6px;
+  font: 12px/1.4 Menlo, ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+#console .err { color: #e8a87c; }
+#console .cmd { color: #7fb4ff; }
+#console .progress { color: #9a9aa0; }
+
+footer { max-width: 900px; margin: 0 auto; padding: 16px 20px 28px; font-size: 12px; }

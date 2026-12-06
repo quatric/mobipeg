@@ -2,6 +2,8 @@
 
 This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video. It also has support for many other audio and video formats.
 
+**Try it in your browser:** [mobipeg.quatricsoftware.com](https://mobipeg.quatricsoftware.com) runs this repo's own `encode.py` and ffmpeg, compiled to WebAssembly from the latest commit. Files stay on your computer.
+
 
 | Format | Container | Platform | Encode | Decode |
 |--------|-----------|----------|--------|--------|
