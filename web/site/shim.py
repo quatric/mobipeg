@@ -22,12 +22,14 @@ import js
 from pyodide.ffi import to_js
 
 PIPE, DEVNULL, STDOUT = subprocess.PIPE, subprocess.DEVNULL, subprocess.STDOUT
-os.environ.update(FFMPEG="/mobipeg/ffmpeg", FFPROBE="/mobipeg/ffprobe", OUTDIR="/work/out")
+os.environ.update(FFMPEG="/mobipeg/ffmpeg", FFPROBE="/mobipeg/ffprobe",
+                  VIDINJECTOR="/mobipeg/VidInjector9002-CLI", OUTDIR="/work/out")
 os.cpu_count = lambda: 1
 
 
-def _tool(argv, data, cap_out, cap_err):
-    r = js.runTool(to_js(argv), to_js(data) if data is not None else None, cap_out, cap_err)
+def _tool(argv, data, cap_out, cap_err, cwd=None):
+    r = js.runTool(to_js(argv), to_js(data) if data is not None else None, cap_out, cap_err,
+                   os.path.abspath(cwd or os.getcwd()))
     out = r.stdout.to_bytes() if cap_out else None  # JS null is JsNull, not None
     err = r.stderr.to_bytes() if cap_err else None
     return int(r.code), out, err
@@ -53,11 +55,12 @@ def _deliver(dest, data):
 
 class Popen:
     def __init__(self, args, stdin=None, stdout=None, stderr=None, text=None,
-                 universal_newlines=None, encoding=None, errors=None, shell=False, **_):
+                 universal_newlines=None, encoding=None, errors=None, shell=False, cwd=None, **_):
         self.args = args
         self.argv = [os.fspath(a) for a in (shlex.split(args) if isinstance(args, str) else args)]
         self.text = bool(text or universal_newlines or encoding)
         self._spec = (stdout, stderr)
+        self.cwd = cwd
         self.returncode, self.pid = None, 1
         self.stdout = self.stderr = None
         self.stdin = io.BytesIO() if stdin == PIPE else None
@@ -66,7 +69,7 @@ class Popen:
 
     def _run(self, data):
         out_to, err_to = self._spec
-        code, out, err = _tool(self.argv, data, out_to is not None, err_to is not None)
+        code, out, err = _tool(self.argv, data, out_to is not None, err_to is not None, self.cwd)
         if err_to == STDOUT:
             out, err = (out or b"") + (err or b""), None
         _deliver(out_to, out)

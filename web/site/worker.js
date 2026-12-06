@@ -11,14 +11,14 @@ const SHARED_DIRS = ["/work", "/tmp"];
 let pyodide, toolPort, ctrl, chunk;
 const sent = new Map(); // path -> { contents, size } as last given to tool.js
 
-function walk(FS, dir, out = []) {
+function walk(FS, dir, out = [], dirs = null) {
   let names;
   try { names = FS.readdir(dir); } catch { return out; }
   for (const n of names) {
     if (n === "." || n === "..") continue;
     const p = `${dir}/${n}`;
     const st = FS.stat(p);
-    if (FS.isDir(st.mode)) walk(FS, p, out); else if (FS.isFile(st.mode)) out.push(p);
+    if (FS.isDir(st.mode)) { dirs?.push(p); walk(FS, p, out, dirs); } else if (FS.isFile(st.mode)) out.push(p);
   }
   return out;
 }
@@ -43,11 +43,11 @@ function receive() {
 
 // Synchronous, called from Python.  Returns { code, stdout, stderr } with the
 // captured streams as Uint8Array (or null when not captured).
-function runTool(argv, stdinBytes, capOut, capErr) {
+function runTool(argv, stdinBytes, capOut, capErr, cwd) {
   const FS = pyodide.FS;
-  const files = [], transfer = [], present = new Set();
+  const files = [], transfer = [], present = new Set(), dirs = [];
   for (const d of SHARED_DIRS) {
-    for (const p of walk(FS, d)) {
+    for (const p of walk(FS, d, [], dirs)) {
       present.add(p);
       const node = FS.lookupPath(p).node;
       const last = sent.get(p);
@@ -62,7 +62,7 @@ function runTool(argv, stdinBytes, capOut, capErr) {
   for (const p of removed) sent.delete(p);
   const stdin = stdinBytes ? new Uint8Array(stdinBytes) : null;
   toolPort.postMessage(
-    { argv: [...argv].map(String), stdin, files, removed, capOut: !!capOut, capErr: !!capErr, cwd: FS.cwd() },
+    { argv: [...argv].map(String), stdin, files, removed, dirs, capOut: !!capOut, capErr: !!capErr, cwd: cwd || FS.cwd() },
     transfer
   );
 
@@ -100,7 +100,7 @@ async function init() {
   }));
   for (const d of ["/mobipeg", "/work/in", "/work/out"]) pyodide.FS.mkdirTree(d);
   for (const [f, src] of files) pyodide.FS.writeFile(`/mobipeg/${f}`, src);
-  for (const b of ["ffmpeg", "ffprobe"]) pyodide.FS.writeFile(`/mobipeg/${b}`, "", { mode: 0o755 });
+  for (const b of ["ffmpeg", "ffprobe", "VidInjector9002-CLI"]) pyodide.FS.writeFile(`/mobipeg/${b}`, "", { mode: 0o755 });
   const tables = pyodide.runPython(`
 import sys, json
 sys.path.insert(0, "/mobipeg")
