@@ -9,9 +9,12 @@ importScripts("ffmpeg_g.js");
 factories.ffmpeg = self.createMobipeg;
 importScripts("ffprobe_g.js");
 factories.ffprobe = self.createMobipeg;
+importScripts("VidInjector9002-CLI.js"); // Package CIA; single-threaded
+factories["VidInjector9002-CLI"] = self.createMobipeg;
 const modules = {
   ffmpeg: WebAssembly.compileStreaming(fetch("ffmpeg_g.wasm")),
   ffprobe: WebAssembly.compileStreaming(fetch("ffprobe_g.wasm")),
+  "VidInjector9002-CLI": WebAssembly.compileStreaming(fetch("VidInjector9002-CLI.wasm")),
 };
 
 const store = new Map(); // path -> Uint8Array, mirrors the Python side's /work and /tmp
@@ -83,13 +86,13 @@ async function run(req) {
     const Module = {
       arguments: req.argv.slice(1).map(String),
       thisProgram: name,
-      mainScriptUrlOrBlob: `${name}_g.js`,
+      mainScriptUrlOrBlob: `${name}_g.js`, // pthread workers (ffmpeg/ffprobe only)
       stdin: () => (stdin && stdinPos < stdin.length ? stdin[stdinPos++] : null),
       stdout: sink("out", req.capOut, out),
       stderr: sink("err", req.capErr, err),
       preRun: [(m) => {
         const FS = (m || Module).FS;
-        for (const d of SHARED_DIRS) FS.mkdirTree(d);
+        for (const d of [...SHARED_DIRS, ...req.dirs]) FS.mkdirTree(d); // empty ones too, e.g. /work/out
         for (const [p, data] of store) {
           FS.mkdirTree(parent(p));
           FS.writeFile(p, data, { canOwn: true });

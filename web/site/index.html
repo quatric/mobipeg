@@ -31,6 +31,7 @@
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="encode">Encode</button>
     <button role="tab" aria-selected="false" data-tab="decode">Decode</button>
+    <button role="tab" aria-selected="false" data-tab="cia">Package CIA</button>
     <button role="tab" aria-selected="false" data-tab="inspect">Inspect</button>
   </nav>
 
@@ -102,6 +103,35 @@
     <div class="actions">
       <button class="primary" id="dec-run" disabled>▶ Run Decoding</button>
       <button id="dec-copy">Copy command</button>
+    </div>
+  </section>
+
+  <!-- PACKAGE CIA (VidInjector9002-CLI) -->
+  <section class="panel" data-panel="cia" hidden>
+    <fieldset>
+      <legend>3DS video CIA from an encoded .moflex</legend>
+      <div class="grid">
+        <label for="cia-in">Input .moflex:</label>
+        <div class="drop" data-for="cia-in"><input type="file" id="cia-in" accept=".moflex"><span>Drop the .moflex to package</span></div>
+        <label for="cia-title">Title:</label>
+        <div><input id="cia-title"><small>shown on the HOME Menu; leave blank to use the file name</small></div>
+        <label for="cia-long">Long title:</label>
+        <input id="cia-long" placeholder="same as title">
+        <label for="cia-pub">Publisher:</label>
+        <input id="cia-pub">
+        <label for="cia-icon">Icon (optional):</label>
+        <div class="drop" data-for="cia-icon"><input type="file" id="cia-icon" accept="image/*"><span>48x48 image</span></div>
+        <label for="cia-banner">Banner (optional):</label>
+        <div class="drop" data-for="cia-banner"><input type="file" id="cia-banner" accept="image/*"><span>banner image</span></div>
+        <span></span>
+        <small>leave icon/banner blank to use VidInjector's built-in placeholders</small>
+        <label for="cia-extra">Extra encode.py options:</label>
+        <input id="cia-extra" placeholder="--cia-unique-id 0xff3ff --cia-product-code CTR-H-ABCD">
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button class="primary" id="cia-run" disabled>▶ Package CIA</button>
+      <button id="cia-copy">Copy command</button>
     </div>
   </section>
 

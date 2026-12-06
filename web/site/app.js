@@ -90,6 +90,7 @@ function refreshButtons() {
   $("#enc-run").disabled = busy || !tables || !$("#enc-in").files[0];
   $("#dec-run").disabled = busy || !tables || !$("#dec-in").files[0];
   $("#ins-run").disabled = busy || !tables || !$("#ins-in").files[0];
+  $("#cia-run").disabled = busy || !tables || !$("#cia-in").files[0];
 }
 
 // POSIX-ish word split for the free-text option boxes.
@@ -142,12 +143,30 @@ function decodeArgv(local) {
   if ($("#dec-ffargs").value.trim()) a.push("--ffmpeg-args", $("#dec-ffargs").value.trim());
   return a;
 }
+function ciaArgv(local) {
+  const p = (f) => (local ? f.name : `/work/in/${f.name}`);
+  const f = $("#cia-in").files[0] || { name: "movie.moflex" };
+  const a = ["cia", p(f)];
+  const opt = (flag, v) => { v = v.trim(); if (v) a.push(flag, v); };
+  opt("--cia-title", $("#cia-title").value);
+  opt("--cia-long-title", $("#cia-long").value);
+  opt("--cia-publisher", $("#cia-pub").value);
+  if ($("#cia-icon").files[0]) a.push("--cia-icon", p($("#cia-icon").files[0]));
+  if ($("#cia-banner").files[0]) a.push("--cia-banner", p($("#cia-banner").files[0]));
+  a.push(...shellSplit($("#cia-extra").value));
+  const stem = f.name.replace(/\.[^.]*$/, "");
+  a.push("-o", local ? `${stem}.cia` : `/work/out/${stem}.cia`);
+  return a;
+}
+const ciaFiles = () => ["#cia-in", "#cia-icon", "#cia-banner"].map((s) => $(s).files[0]).filter(Boolean);
+
 const copy = (argv) => {
   const cmd = "python3 encode.py " + argv.map(quote).join(" ");
   navigator.clipboard.writeText(cmd).then(() => status("Command copied", "ok"), () => print(cmd, "cmd"));
 };
 $("#enc-copy").onclick = () => tables && copy(encodeArgv(true));
 $("#dec-copy").onclick = () => tables && copy(decodeArgv(true));
+$("#cia-copy").onclick = () => tables && copy(ciaArgv(true));
 
 // ── running ────────────────────────────────────────────────────────────────
 async function run(argv, files, label) {
@@ -167,6 +186,7 @@ $("#enc-run").onclick = () => {
   run(encodeArgv(false), files, "Encoding");
 };
 $("#dec-run").onclick = () => run(decodeArgv(false), [$("#dec-in").files[0]], "Decoding");
+$("#cia-run").onclick = () => run(ciaArgv(false), ciaFiles(), "Packaging");
 $("#ins-run").onclick = () => run(["inspect", `/work/in/${$("#ins-in").files[0].name}`], [$("#ins-in").files[0]], "Inspecting");
 document.addEventListener("click", (e) => {
   if (e.target.matches("[data-help]")) { e.preventDefault(); if (!busy && tables) run(["--help"], [], "Help"); }
