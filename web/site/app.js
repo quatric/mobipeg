@@ -7,6 +7,7 @@ let busy = false;
 let blobUrls = [];
 let playRun = false;    // the running decode is for the Play tab
 let playQueued = false; // a file waits for the decoder to finish loading
+let lastRun = "";       // the label of the last run, to know where outputs came from
 
 // ── theme: auto → light → dark ─────────────────────────────────────────────
 const THEMES = ["auto", "light", "dark"];
@@ -210,6 +211,7 @@ $("#cia-copy").onclick = () => tables && copy(ciaArgv(true));
 async function run(argv, files, label) {
   busy = true;
   refreshButtons();
+  lastRun = label;
   status(`${label}…`, "busy");
   for (const u of blobUrls) URL.revokeObjectURL(u);
   blobUrls = [];
@@ -259,13 +261,14 @@ function startPlayer(url, note) {
   v.play().catch(() => {}); // autoplay may be refused; the controls are there
 }
 // Resolves true once the browser has read the file's header, false if it can't.
-function playsNatively(url) {
+function playsNatively(url, video) {
   return new Promise((resolve) => {
     const probe = document.createElement("video");
     const done = (ok) => { clearTimeout(timer); probe.onloadedmetadata = probe.onerror = null; probe.removeAttribute("src"); probe.load(); resolve(ok); };
     const timer = setTimeout(() => done(false), 8000);
     probe.preload = "metadata";
-    probe.onloadedmetadata = () => done(probe.duration > 0 || probe.videoWidth > 0);
+    // A video whose picture the browser can't decode often still loads, as sound only.
+    probe.onloadedmetadata = () => done(video ? probe.videoWidth > 0 : probe.duration > 0);
     probe.onerror = () => done(false);
     probe.src = url;
   });
@@ -277,7 +280,7 @@ async function playFile() {
   const type = f.type || MIME[extOf(f.name)] || "";
   if (type && $("#play-video").canPlayType(type)) {
     const url = URL.createObjectURL(f);
-    if (await playsNatively(url)) {
+    if (await playsNatively(url, type.startsWith("video/"))) {
       playUrl = url;
       startPlayer(url, `${f.name}, played directly by your browser.`);
       status("Playing", "ok");
@@ -299,6 +302,16 @@ async function playFile() {
   run(["decode", `/work/in/${f.name}`, "--eyes", $("#play-eyes").value, "--ffmpeg-args", ff.join(" ")], [f], "Decoding for playback");
 }
 $("#play-run").onclick = playFile;
+// From the Decode tab: the same file, played through the Play tab's H.264 decode.
+$("#preview-play").onclick = () => {
+  const f = $("#dec-in").files[0];
+  if (!f || busy) return;
+  const dt = new DataTransfer();
+  dt.items.add(f);
+  $("#play-in").files = dt.files;
+  $("#play-in").dispatchEvent(new Event("change"));
+  $('.tabs [data-tab="play"]').click();
+};
 function showPlayOutputs(outputs, name) {
   const o = outputs.find((x) => ["mp4", "wav", "m4a"].includes(extOf(x.name)));
   if (!o) {
@@ -324,6 +337,21 @@ function showOutputs(outputs) {
   const preview = $("#preview");
   preview.hidden = true;
   preview.removeAttribute("src");
+  const note = (text, offerPlay) => {
+    $("#preview-note span").textContent = text;
+    $("#preview-play").hidden = !offerPlay;
+    $("#preview-note").hidden = false;
+  };
+  $("#preview-note").hidden = true;
+  const decoded = lastRun === "Decoding" && $("#dec-in").files[0];
+  // A browser that can't decode the picture shows its own "no supported format and
+  // MIME type" error, or plays the sound under a black box: hide it and say why.
+  preview.onerror = preview.onloadedmetadata = () => {
+    if (preview.hidden || (!preview.error && (preview.videoWidth > 0 || !/\.mp4$/i.test(preview.dataset.name || "")))) return;
+    preview.hidden = true;
+    preview.removeAttribute("src");
+    note(`Your browser can't show ${preview.dataset.name}'s picture. Download it to play it in VLC or mpv.`, !!decoded);
+  };
   for (const o of outputs) {
     const ext = o.name.split(".").pop().toLowerCase();
     const url = URL.createObjectURL(new Blob([o.buffer], { type: MIME[ext] || "application/octet-stream" }));
@@ -335,7 +363,11 @@ function showOutputs(outputs) {
     a.textContent = a.download;
     li.append(a, `, ${(o.buffer.byteLength / 1048576).toFixed(2)} MiB`);
     list.append(li);
-    if (preview.hidden && (ext === "mp4" || ext === "wav" || ext === "m4a")) {
+    if (decoded && ext === "mp4") {
+      // decode writes MPEG-4 Part 2 video, which browsers can't play.
+      note("The .mp4 uses MPEG-4 Part 2 video, which browsers can't play: download it for VLC or mpv, or play it here.", true);
+    } else if (preview.hidden && $("#preview-note").hidden && (ext === "mp4" || ext === "wav" || ext === "m4a")) {
+      preview.dataset.name = a.download;
       preview.src = url;
       preview.hidden = false;
     }
