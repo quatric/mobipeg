@@ -69,7 +69,42 @@ function status(text, state = "") {
   $("#status").textContent = text;
   $(".status").className = `status ${state}`;
   $("#busy").hidden = state !== "busy";
+  titleStatus(text, state);
 }
+
+// ── page title: shows a run's progress, so it can be followed from another tab ──
+const title = { base: document.title, app: "mobipeg", state: "", text: "", pct: null, dur: 0, t0: 0, timer: 0, done: false };
+function showTitle() {
+  const t = title;
+  if (t.state === "busy") {
+    const s = Math.floor((performance.now() - t.t0) / 1000);
+    const lead = t.pct != null ? `${t.pct}%` : `⏳ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    document.title = `${lead} ${t.text} — ${t.app}`;
+  } else if (t.done && document.hidden) document.title = `${t.state === "ok" ? "✓" : "✗"} ${t.text} — ${t.app}`;
+  else document.title = t.base;
+}
+function titleStatus(text, state) {
+  const t = title;
+  if (state === "busy" && t.state !== "busy") { t.t0 = performance.now(); clearInterval(t.timer); t.timer = setInterval(showTitle, 1000); }
+  if (state === "busy" && text !== t.text) { t.pct = null; t.dur = 0; }
+  if (state !== "busy") { clearInterval(t.timer); t.done = t.state === "busy"; }
+  t.state = state;
+  t.text = text;
+  showTitle();
+}
+// ffmpeg's "Duration:" then "time=" lines, or a line starting with a percentage (wit).
+function titleLog(line) {
+  const t = title;
+  if (t.state !== "busy") return;
+  const hms = (m) => +m[1] * 3600 + +m[2] * 60 + +m[3];
+  let m = line.match(/Duration: (\d+):(\d\d):(\d\d(?:\.\d+)?)/);
+  if (m) t.dur = hms(m);
+  else if ((m = line.match(/time=(\d+):(\d\d):(\d\d(?:\.\d+)?)/)) && t.dur) t.pct = Math.min(99, Math.floor((hms(m) / t.dur) * 100));
+  else if ((m = line.match(/^\s*(\d{1,3})(?:\.\d+)?%/))) t.pct = Math.min(99, +m[1]);
+  else return;
+  showTitle();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { title.done = false; showTitle(); } });
 
 // ── format / audio pickers, straight from encode_gui.py's tables ───────────
 const fmt = () => tables.formats_map[$("#enc-fmt").value];
@@ -257,7 +292,7 @@ $("#stop").onclick = () => {
 function onMessage({ data }) {
   switch (data.type) {
     case "status": status(data.text, "busy"); break;
-    case "log": print(data.text, data.stream === "err" ? "err" : data.stream === "progress" ? "progress" : data.text.startsWith("$ ") ? "cmd" : ""); break;
+    case "log": titleLog(data.text); print(data.text, data.stream === "err" ? "err" : data.stream === "progress" ? "progress" : data.text.startsWith("$ ") ? "cmd" : ""); break;
     case "ready":
       tables = data.tables;
       if (!$("#enc-fmt").options.length) {
