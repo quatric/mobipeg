@@ -46,6 +46,7 @@ import sys
 import tempfile
 import webbrowser
 
+import file_assoc
 import mobipeg_tools as mt
 from gui_extras import enable_file_drop, FlatTabs, ScrollableFrame, PathListEditor, QueueTab, InspectTab
 
@@ -2021,6 +2022,14 @@ class EncodeGUI(tk.Tk):
             self.enc_audio_var.set(options[0])
         self.refresh_extra_controls()
 
+    def open_paths(self, paths):
+        """Files handed over by the OS (double-click, "Open with"): decode the first."""
+        paths = [p for p in paths if os.path.isfile(p)]
+        if paths:
+            self.dec_input_var.set(paths[0])
+            self.notebook.select(self.decode_frame)
+            self.lift()
+
     def browse_file(self, var, filetypes=None):
         filename = filedialog.askopenfilename(
             filetypes=filetypes or [("All files", "*.*")]
@@ -2892,4 +2901,5 @@ if __name__ == "__main__":
         encode.main()
         sys.exit(0)
     app = EncodeGUI()
+    file_assoc.hook(app, app.open_paths, sys.argv[1:], DECODER_FAMILIES)
     app.mainloop()

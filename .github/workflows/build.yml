@@ -1341,6 +1341,8 @@ jobs:
               --exclude-module PIL \
               --target-architecture universal2 encode_gui.py
             cd pyinst_dist
+            # Let Finder open .mo, .moflex, .brstm... with the app (before signing).
+            python ../file_assoc.py --plist mobipeg-gui.app/Contents/Info.plist
             # Clear extended attributes (codesign refuses bundles carrying
             # resource forks or Finder info), then sign the whole bundle --
             # the bundled ffmpeg/ffprobe/ffplay and VidInjector included --
