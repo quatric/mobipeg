@@ -69,7 +69,7 @@ _script_dir = (
 ENCODE_SCRIPT = os.path.join(_script_dir, "encode.py")
 
 # Shown in the title bar; keep in step with version_info.txt and the release tag.
-MOBIPEG_VERSION = "4.5"
+MOBIPEG_VERSION = "4.6"
 
 
 # One source of truth for what the decoder accepts: (family, extensions).
