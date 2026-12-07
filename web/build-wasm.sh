@@ -101,4 +101,10 @@ fi
 mkdir -p "$DIST/pyodide"
 cp "$BUILD/pyodide-$PYODIDE_VERSION"/{pyodide.js,pyodide.asm.js,pyodide.asm.wasm,python_stdlib.zip,pyodide-lock.json} "$DIST/pyodide/"
 git -C "$SRC" rev-parse --short HEAD > "$DIST/version.txt" 2>/dev/null || true
+# Scripts are cached for hours (the page for minutes), so each deploy gets its
+# own script URLs; app.js passes the same ?v= on to the workers and their files.
+V=$(cat "$DIST/version.txt" 2>/dev/null || date +%s)
+sed -i.bak "s#src=\"app.js\"#src=\"app.js?v=$V\"#; s#href=\"style.css\"#href=\"style.css?v=$V\"#" "$DIST/index.html"
+rm "$DIST/index.html.bak"
+grep -q "app.js?v=$V" "$DIST/index.html"
 echo "site in $DIST"

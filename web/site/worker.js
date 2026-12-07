@@ -2,6 +2,7 @@
 // encode.py shells out to ffmpeg/ffprobe; shim.py routes those calls to
 // runTool() below, which hands them to tool.js and blocks until it's done.
 "use strict";
+const V = self.location.search; // the deploy's version (?v=...), see app.js
 importScripts("pyodide/pyodide.js");
 
 const post = (type, data, transfer = []) => self.postMessage({ type, ...data }, transfer);
@@ -94,7 +95,7 @@ async function init() {
   pyodide.setStderr({ batched: (t) => log(t, "err") });
   post("status", { text: "Loading mobipeg…" });
   const files = await Promise.all(["py/encode.py", "py/mobipeg_tools.py", "py/encode_gui.py", "shim.py"].map(async (f) => {
-    const r = await fetch(f);
+    const r = await fetch(f + V);
     if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`);
     return [f.split("/").pop(), await r.text()];
   }));
@@ -107,7 +108,7 @@ sys.path.insert(0, "/mobipeg")
 import shim
 json.dumps(shim.gui_tables())
 `);
-  const ver = await fetch("version.txt").then((r) => (r.ok ? r.text() : "")).catch(() => "");
+  const ver = await fetch("version.txt" + V).then((r) => (r.ok ? r.text() : "")).catch(() => "");
   post("ready", { tables: JSON.parse(tables), version: ver.trim() });
 }
 

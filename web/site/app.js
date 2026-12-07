@@ -5,6 +5,9 @@ let worker = null;
 let tables = null;
 let busy = false;
 let blobUrls = [];
+// The deploy's version, from this script's own URL (?v=...): the workers and
+// what they load get it too, so a cached older copy is never mixed in.
+const V = new URL(document.currentScript.src).search;
 let playRun = false;    // the running decode is for the Play tab
 let playQueued = false; // a file waits for the decoder to finish loading
 let lastRun = "";       // the label of the last run, to know where outputs came from
@@ -129,7 +132,7 @@ function refreshButtons() {
   $("#dec-run").disabled = busy || !tables || !$("#dec-in").files[0];
   $("#ins-run").disabled = busy || !tables || !$("#ins-in").files[0];
   $("#cia-run").disabled = busy || !tables || !$("#cia-in").files[0];
-  $("#play-run").disabled = busy || !$("#play-in").files[0];
+  $("#play-run").disabled = busy; // with no file yet, it opens the file picker
 }
 
 // POSIX-ish word split for the free-text option boxes.
@@ -301,7 +304,7 @@ async function playFile() {
   playRun = true;
   run(["decode", `/work/in/${f.name}`, "--eyes", $("#play-eyes").value, "--ffmpeg-args", ff.join(" ")], [f], "Decoding for playback");
 }
-$("#play-run").onclick = playFile;
+$("#play-run").onclick = () => ($("#play-in").files[0] ? playFile() : $("#play-in").click());
 // From the Decode tab: the same file, played through the Play tab's H.264 decode.
 $("#preview-play").onclick = () => {
   const f = $("#dec-in").files[0];
@@ -394,8 +397,8 @@ function start() {
   }
   worker?.terminate();
   tool?.terminate();
-  worker = new Worker("worker.js");
-  tool = new Worker("tool.js");
+  worker = new Worker("worker.js" + V);
+  tool = new Worker("tool.js" + V);
   const chan = new MessageChannel();
   const ctrl = new SharedArrayBuffer(16), chunk = new SharedArrayBuffer(CHUNK);
   tool.postMessage({ type: "init", port: chan.port2, ctrl, chunk }, [chan.port2]);
