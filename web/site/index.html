@@ -38,7 +38,7 @@
         "Encode Wii Mobiclip .mo, 3DS Mobiclip .moflex (2D and 3D) and DS Mobiclip .mods",
         "Encode GameCube/Wii THP, HVQM4, DS ActImagine VX, RocketVideo, DPG, Flipnote, GBA video (.mmstr, EZ-Flash .agv/.aga, playable .gba ROMs), Bink, 3DS Camera and Topos player video",
         "Encode Nintendo audio: BRSTM, BCSTM, BFSTM, DSP-ADPCM and more",
-        "Decode and play all of the above, and package 3DS videos as installable CIA files",
+        "Decode and play all of the above in the page, and package 3DS videos as installable CIA files",
         "Runs offline in the browser: files are never uploaded"
       ],
       "codeRepository": "https://github.com/quatric/mobipeg",
@@ -53,7 +53,7 @@
         { "@type": "Question", "name": "Are my videos uploaded?",
           "acceptedAnswer": { "@type": "Answer", "text": "No. mobipeg's encoder and FFmpeg are compiled to WebAssembly and run on your device." } },
         { "@type": "Question", "name": "Can I play .mo, .moflex, .mods or THP files?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes. The Decode tab converts them to MP4, WAV or PNG frames, and the desktop app plays them directly, including by double-clicking the file." } },
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. The Play tab plays them right in the page, the Decode tab converts them to MP4, WAV or PNG frames, and the desktop app plays them directly, including by double-clicking the file." } },
         { "@type": "Question", "name": "Is there a desktop version?",
           "acceptedAnswer": { "@type": "Answer", "text": "Yes, for Windows, macOS and Linux, with a GUI, a player with a seek bar and the full command line. It is faster for long videos." } }
       ]
@@ -86,6 +86,7 @@
 <main>
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="encode">Encode</button>
+    <button role="tab" aria-selected="false" data-tab="play">Play</button>
     <button role="tab" aria-selected="false" data-tab="decode">Decode</button>
     <button role="tab" aria-selected="false" data-tab="cia">Package CIA</button>
     <button role="tab" aria-selected="false" data-tab="inspect">Inspect</button>
@@ -140,6 +141,29 @@
     <div class="actions">
       <button class="primary" id="enc-run" disabled>▶ Run Encoding</button>
       <button id="enc-copy" title="Copy the equivalent encode.py command">Copy command</button>
+    </div>
+  </section>
+
+  <!-- PLAY -->
+  <section class="panel" data-panel="play" hidden>
+    <fieldset>
+      <legend>Play a file</legend>
+      <div class="grid">
+        <label for="play-in">File:</label>
+        <div class="drop" data-for="play-in"><input type="file" id="play-in"><span>Drop any video or audio file (.mo, .moflex, .mods, .thp, .ppm, .brstm, .mp4…) or click to choose</span></div>
+        <label for="play-eyes">3D video:</label>
+        <div><select id="play-eyes"><option value="left">left eye</option><option value="right">right eye</option></select><small>for 3DS 3D video; ignored for 2D</small></div>
+        <label for="play-limit">Only the first:</label>
+        <div><input id="play-limit" type="number" min="0" placeholder="whole file"><small>seconds; a shorter piece is ready sooner</small></div>
+      </div>
+    </fieldset>
+    <div class="actions">
+      <button class="primary" id="play-run" disabled>▶ Play</button>
+      <a id="play-save" class="button" hidden>Save the decoded file</a>
+    </div>
+    <div id="player" hidden>
+      <video id="play-video" controls playsinline></video>
+      <p id="play-note" class="muted"></p>
     </div>
   </section>
 
@@ -237,7 +261,7 @@
     <h2>How do I make a Mobiclip .mo or .moflex video?</h2>
     <p>Open the Encode tab, choose any video file, pick the target format (for example Wii Mobiclip .mo or 3DS Mobiclip .moflex) and press Encode. mobipeg scales, sets the frame rate and converts the audio to what the console expects.</p>
     <h2>Can I play .mo, .moflex, .mods or THP files?</h2>
-    <p>Yes. The Decode tab converts them to MP4, WAV or PNG frames, and the <a href="https://github.com/quatric/mobipeg/releases/latest">desktop app</a> plays them directly, including by double-clicking the file.</p>
+    <p>Yes. The Play tab plays them right in the page, the Decode tab converts them to MP4, WAV or PNG frames, and the <a href="https://github.com/quatric/mobipeg/releases/latest">desktop app</a> plays them directly, including by double-clicking the file.</p>
     <h2>Is there a desktop version?</h2>
     <p>Yes, for Windows, macOS and Linux, with a GUI, a player with a seek bar and the full command line. It is faster for long videos.</p>
   </details>
