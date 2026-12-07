@@ -7,6 +7,7 @@ version 4.6:
 - Docs and web page: plain dashes instead of em dashes
 - README: a Formats section with the video and audio tables sorted, the Mobiclip audio codec table next to the audio formats, and Contributing written for this fork
 - Web version: a Play tab; a file the browser plays itself starts at once, and anything else (.mo, .moflex, .mods, THP, Flipnote, GBA, BRSTM...) is decoded to H.264 / AAC in the page and then plays, with a button to save the decoded file; 3D video plays one eye, and the decode can stop after a set number of seconds
+- Web version: the Decode tab no longer previews its .mp4 (MPEG-4 Part 2 video, which browsers can't play, so Firefox reported an unsupported format and MIME type); it says so and offers Play it here, and any preview a browser can't show is hidden with a note
 
 version 4.5:
 - Web version at mobipeg.quatricsoftware.com: encode.py and ffmpeg/ffprobe (and VidInjector for Package CIA) compiled to WebAssembly, rebuilt from every commit; files never leave the computer
