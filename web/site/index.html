@@ -5,6 +5,62 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mobipeg — Mobiclip and Nintendo video encoder in your browser</title>
 <meta name="description" content="Encode and decode Wii, 3DS, DS and GBA video and audio formats (Mobiclip .mo, .moflex, .mods, THP, Flipnote and more) in your browser. Files never leave your computer.">
+<meta name="keywords" content="Mobiclip encoder, moflex, .mo Wii video, .mods DS video, THP, Flipnote, GBA video, HVQM4, ActImagine, BRSTM, BCSTM, Nintendo video converter, online, ffmpeg">
+<link rel="canonical" href="https://mobipeg.quatricsoftware.com/">
+<meta name="theme-color" content="#2f7fd8">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="mobipeg">
+<meta property="og:title" content="mobipeg — Mobiclip and Nintendo video, encoded in your browser">
+<meta property="og:description" content="Make and play Wii .mo, 3DS .moflex, DS .mods, THP, Flipnote, GBA video and Nintendo audio streams. Runs locally; nothing is uploaded.">
+<meta property="og:url" content="https://mobipeg.quatricsoftware.com/">
+<meta property="og:image" content="https://mobipeg.quatricsoftware.com/logo.png">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "@id": "https://mobipeg.quatricsoftware.com/#app",
+      "name": "mobipeg",
+      "url": "https://mobipeg.quatricsoftware.com/",
+      "image": "https://mobipeg.quatricsoftware.com/logo.png",
+      "description": "An FFmpeg fork that encodes and decodes Nintendo video and audio formats, including Mobiclip (.mo, .moflex, .mods), THP, Flipnote, GBA video and Nintendo audio streams, compiled to WebAssembly so it runs locally in the browser.",
+      "applicationCategory": "MultimediaApplication",
+      "applicationSubCategory": "Video converter",
+      "operatingSystem": "Any (modern web browser); desktop apps for Windows, macOS and Linux",
+      "browserRequirements": "Requires WebAssembly, Web Workers and SharedArrayBuffer",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+      "featureList": [
+        "Encode Wii Mobiclip .mo, 3DS Mobiclip .moflex (2D and 3D) and DS Mobiclip .mods",
+        "Encode GameCube/Wii THP, HVQM4, DS ActImagine VX, RocketVideo, DPG, Flipnote, GBA video (.mmstr, EZ-Flash .agv/.aga, playable .gba ROMs), Bink, 3DS Camera and Topos player video",
+        "Encode Nintendo audio: BRSTM, BCSTM, BFSTM, DSP-ADPCM and more",
+        "Decode and play all of the above, and package 3DS videos as installable CIA files",
+        "Runs offline in the browser: files are never uploaded"
+      ],
+      "codeRepository": "https://github.com/quatric/mobipeg",
+      "author": { "@type": "Organization", "name": "quatric", "url": "https://github.com/quatric" },
+      "sameAs": ["https://github.com/quatric/mobipeg"]
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "How do I make a Mobiclip .mo or .moflex video?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Open the Encode tab, choose any video file, pick the target format (for example Wii Mobiclip .mo or 3DS Mobiclip .moflex) and press Encode. mobipeg scales, sets the frame rate and converts the audio to what the console expects." } },
+        { "@type": "Question", "name": "Are my videos uploaded?",
+          "acceptedAnswer": { "@type": "Answer", "text": "No. mobipeg's encoder and FFmpeg are compiled to WebAssembly and run on your device." } },
+        { "@type": "Question", "name": "Can I play .mo, .moflex, .mods or THP files?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes. The Decode tab converts them to MP4, WAV or PNG frames, and the desktop app plays them directly, including by double-clicking the file." } },
+        { "@type": "Question", "name": "Is there a desktop version?",
+          "acceptedAnswer": { "@type": "Answer", "text": "Yes, for Windows, macOS and Linux, with a GUI, a player with a seek bar and the full command line. It is faster for long videos." } }
+      ]
+    }
+  ]
+}
+</script>
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="logo.png">
 <link rel="apple-touch-icon" href="logo.png">
@@ -160,9 +216,37 @@
   <pre id="console" aria-live="polite"></pre>
 </main>
 
+<section class="about" aria-labelledby="about-h">
+  <details open>
+    <summary id="about-h">What is mobipeg?</summary>
+    <p>mobipeg is a free, open-source fork of FFmpeg that adds encoders and decoders for the video and audio formats of Nintendo consoles, from the Game Boy Advance to the 3DS and Wii U. This page runs mobipeg's own encode.py front end and its FFmpeg build, compiled to WebAssembly from the latest commit, so you can make console-ready video without installing anything.</p>
+    <h2>Formats</h2>
+    <table>
+      <tr><th>Console</th><th>Video and audio</th></tr>
+      <tr><td>Wii / GameCube</td><td>Mobiclip .mo, THP, HVQM4, Factor 5 DivX, Wii Photo Channel AVI, Nintendo Channel 3GP, BRSTM, BNS, AST, DSP-ADPCM</td></tr>
+      <tr><td>3DS</td><td>Mobiclip .moflex (2D and 3D), 3DS Camera AVI, Topos player MKV, MIVF, BCSTM, BCWAV; installable CIA packages</td></tr>
+      <tr><td>DS / DSi</td><td>Mobiclip .mods, ActImagine VX, RocketVideo, FastVideoDS, DPG, Flipnote (.ppm, .kwz), Swapnote</td></tr>
+      <tr><td>Game Boy Advance</td><td>GBA Video .mmstr, EZ-Flash .agv / .aga, playable .gba video ROMs for any flashcart</td></tr>
+      <tr><td>Wii U / Switch and PC</td><td>BFSTM, Wii U boot sounds, NUS3BANK / NUS3AUDIO, Bink 1 and 2</td></tr>
+    </table>
+    <h2>How it works</h2>
+    <p>Everything happens on your device: the file you choose is read locally, encoded in background workers and saved straight from the page. Nothing is uploaded.</p>
+  </details>
+  <details>
+    <summary>Frequently asked questions</summary>
+    <h2>How do I make a Mobiclip .mo or .moflex video?</h2>
+    <p>Open the Encode tab, choose any video file, pick the target format (for example Wii Mobiclip .mo or 3DS Mobiclip .moflex) and press Encode. mobipeg scales, sets the frame rate and converts the audio to what the console expects.</p>
+    <h2>Can I play .mo, .moflex, .mods or THP files?</h2>
+    <p>Yes. The Decode tab converts them to MP4, WAV or PNG frames, and the <a href="https://github.com/quatric/mobipeg/releases/latest">desktop app</a> plays them directly, including by double-clicking the file.</p>
+    <h2>Is there a desktop version?</h2>
+    <p>Yes, for Windows, macOS and Linux, with a GUI, a player with a seek bar and the full command line. It is faster for long videos.</p>
+  </details>
+</section>
+
 <footer class="muted">
   Runs <a href="https://github.com/quatric/mobipeg">mobipeg</a>'s own encode.py and ffmpeg, compiled to WebAssembly from the latest commit.
   Everything happens on your device. Large or long videos are slower than the desktop app.
+  Sister project: <a href="https://nintoolbox.quatricsoftware.com/">nintoolbox</a> for Nintendo game archives, textures, models and audio. Not affiliated with Nintendo.
 </footer>
 <script src="app.js"></script>
 </body>
