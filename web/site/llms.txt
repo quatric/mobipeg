@@ -1,0 +1,18 @@
+# mobipeg
+
+> Free, open-source FFmpeg fork with encoders and decoders for Nintendo video and audio formats. This site runs mobipeg's encode.py and FFmpeg, compiled to WebAssembly, entirely in the browser: files are never uploaded.
+
+## What you can do here
+
+- Encode any video to Wii Mobiclip .mo, 3DS Mobiclip .moflex (2D or 3D), DS Mobiclip .mods, GameCube/Wii THP, HVQM4, DS ActImagine VX, RocketVideo, DPG, Flipnote, GBA video (.mmstr, EZ-Flash .agv/.aga, playable .gba ROMs), Bink, 3DS Camera AVI, Topos player MKV and more.
+- Encode audio to BRSTM, BCSTM, BFSTM, DSP-ADPCM and other Nintendo stream formats.
+- Decode any of those back to MP4 / WAV / PNG.
+- Package a 3DS video as an installable CIA (VidInjector9002, also compiled to WebAssembly).
+- Inspect a .moflex file before using it.
+
+## Links
+
+- [Web app](https://mobipeg.quatricsoftware.com/)
+- [Source code](https://github.com/quatric/mobipeg)
+- [Desktop downloads (Windows, macOS, Linux), with a player and file associations](https://github.com/quatric/mobipeg/releases/latest)
+- [nintoolbox, the sister project for Nintendo game archives, textures, models and audio](https://nintoolbox.quatricsoftware.com/)

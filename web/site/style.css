@@ -148,3 +148,11 @@ button.link { background: none; border: 0; color: var(--accent); cursor: pointer
 #console .progress { color: #9a9aa0; }
 
 footer { max-width: 900px; margin: 0 auto; padding: 16px 20px 28px; font-size: 12px; }
+
+/* about / FAQ (crawlable text below the tool) */
+.about { max-width: 900px; margin: 18px auto 0; padding: 0 20px; }
+.about details { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 16px; margin: 8px 0; }
+.about summary { cursor: pointer; font-weight: 600; }
+.about h2 { font-size: 15px; margin: 14px 0 4px; }
+.about table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.about td, .about th { border-bottom: 1px solid var(--border); padding: 4px 6px; text-align: left; vertical-align: top; }
