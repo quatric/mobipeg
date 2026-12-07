@@ -79,8 +79,8 @@ function showTitle() {
   if (t.state === "busy") {
     const s = Math.floor((performance.now() - t.t0) / 1000);
     const lead = t.pct != null ? `${t.pct}%` : `⏳ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    document.title = `${lead} ${t.text} — ${t.app}`;
-  } else if (t.done && document.hidden) document.title = `${t.state === "ok" ? "✓" : "✗"} ${t.text} — ${t.app}`;
+    document.title = `${lead} ${t.text} | ${t.app}`;
+  } else if (t.done && document.hidden) document.title = `${t.state === "ok" ? "✓" : "✗"} ${t.text} | ${t.app}`;
   else document.title = t.base;
 }
 function titleStatus(text, state) {
@@ -243,7 +243,7 @@ function showOutputs(outputs) {
     a.href = url;
     a.download = o.name.split("/").pop();
     a.textContent = a.download;
-    li.append(a, ` — ${(o.buffer.byteLength / 1048576).toFixed(2)} MiB`);
+    li.append(a, `, ${(o.buffer.byteLength / 1048576).toFixed(2)} MiB`);
     list.append(li);
     if (preview.hidden && (ext === "mp4" || ext === "wav" || ext === "m4a")) {
       preview.src = url;
