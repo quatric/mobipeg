@@ -57,18 +57,20 @@ class LinuxTests(unittest.TestCase):
 
 
 class GuiTests(unittest.TestCase):
-    def test_file_from_argv_lands_in_decode_tab(self):
+    def test_file_from_argv_is_played(self):
         try:
             import encode_gui
 
             app = encode_gui.EncodeGUI()
         except Exception as e:  # no display / no Tk
             self.skipTest(f"GUI unavailable: {e}")
+        played = []
+        app.run_play = lambda: played.append(app.dec_input_var.get())  # no real player in tests
         try:
             with tempfile.NamedTemporaryFile(suffix=".mo") as f:
                 fa.hook(app, app.open_paths, ["-psn_0_123", f.name], FAMILIES)
                 app.update()
-                self.assertEqual(app.dec_input_var.get(), f.name)
+                self.assertEqual(played, [f.name])
                 self.assertTrue(app.decode_frame.grid_info())  # Decode tab is the one shown
         finally:
             app.destroy()
