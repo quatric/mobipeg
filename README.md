@@ -1,49 +1,58 @@
 # mobipeg
 
-This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video. It also has support for many other audio and video formats.
+mobipeg is a fork of FFmpeg with the first open-source encoder for Mobiclip
+video, the format of Wii, 3DS and DS games and channels. It also reads and
+writes many other console and handheld audio and video formats.
 
-**Try it in your browser:** [mobipeg.quatricsoftware.com](https://mobipeg.quatricsoftware.com) runs this repo's own `encode.py` and ffmpeg, compiled to WebAssembly from the latest commit. Files stay on your computer.
+**Try it in your browser:**
+[mobipeg.quatricsoftware.com](https://mobipeg.quatricsoftware.com) runs this
+repo's own `encode.py` and ffmpeg, compiled to WebAssembly from the latest
+commit. Files stay on your computer.
 
+## Formats
+
+### Video formats
 
 | Format | Container | Platform | Encode | Decode |
 |--------|-----------|----------|--------|--------|
+| AGV1 | `.agv` | Game Boy Advance (EZ-Flash GBA Video Studio player) | ✅ | ✅ |
+| AGV1 GBA ROM | `.gba` | Game Boy Advance (any flashcart or emulator; gbavideo player built in) | ✅ | ✅ |
 | Bink 1 (BIKi) | `.bik` | PC games (RAD Game Tools) | ✅ | ✅ |
 | Bink 2 (KB2j) | `.bk2` | PC and console games (RAD Game Tools) | ✅ | ✅ |
 | BPK1 | `.bpk`, `.bpk1`, `.apd` | Nintendo 3DS Swapdoodle / Swapnote | ✅ | ✅ |
 | DPG | `.dpg` | Nintendo DS (MoonShell) | ✅ | ✅ |
 | Factor 5 DivX | `.vid` | GameCube (Factor 5) | ✅ | ✅ |
 | FastVideo DS | `.fv` | Nintendo DS | ✅ | ✅ |
-| FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | - | ✅ |
 | Flipnote Studio | `.ppm` | Nintendo DS / DSi | ✅ | ✅ |
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
-| AGV1 | `.agv` | Game Boy Advance (EZ-Flash GBA Video Studio player) | ✅ | ✅ |
-| AGV1 GBA ROM | `.gba` | Game Boy Advance (any flashcart or emulator; gbavideo player built in) | ✅ | ✅ |
+| FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | - | ✅ |
 | GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | - | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | - | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
 | GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | - | ✅ |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
-| Nintendo Channel | `.3gp` | Wii | ✅ | ✅ |
-| Nintendo 3DS Camera (2D / 3D) | `.avi` | Nintendo 3DS | ✅ | ✅ |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
-| MOC2 / MOC3 | `.mo` | Nintendo Wii (early MobiClip) | - | ✅ (`fla2`/`fla3` are Em-Flash (Flash 3-5) movies, rendered by the `emflash` decoder: shapes, text, buttons, sprites, masks and ActionScript 1; `-autoclick 2` presses on-screen buttons so games get past their menus, `-fla_frames N` sets the length, `-video_width`/`-video_height` render at any size; `-fla_data 1 -c copy -f data out.swf` writes the movie as an SWF file, `-fla_raw 1` the bare payload) |
+| MOC2 / MOC3 | `.mo` | Nintendo Wii (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
-| Super MOFLEX | `.moflex` | Nintendo 3DS | ✅ | ✅ |
+| Nintendo 3DS Camera (2D / 3D) | `.avi` | Nintendo 3DS | ✅ | ✅ |
+| Nintendo Channel | `.3gp` | Wii | ✅ | ✅ |
 | RVID | `.rvid` | RocketVideo (DS) | ✅ | ✅ |
+| Super MOFLEX | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | THP | `.thp` | GameCube / Wii | ✅ | ✅ |
+| TiVo TyStream | `.ty` / `.ty+` / `.tmf` | TiVo (Series 1 to 3) | ✅ | ✅ |
 | Topos player (2D / SBS 3D) | `.mkv` | Nintendo 3DS homebrew | ✅ | ✅ |
-| Wii Photo Channel | `.avi` | Wii | ✅ | ✅ |
-| TiVo TyStream | `.ty` / `.ty+` / `.tmf` | TiVo (Series 1–3) | ✅ | ✅ |
 | VX | `.vx` | Nintendo DS | ✅ | ✅ |
+| Wii Photo Channel | `.avi` | Wii | ✅ | ✅ |
 
 ### Audio formats
 
 | Format | Container | Platform | Encode | Decode |
 |--------|-----------|----------|--------|--------|
+| AGA (gbavideo) | `.aga` | Game Boy Advance (EZ-Flash GBA audio player) | ✅ | ✅ |
 | AST | `.ast` | GameCube / Wii | ✅ | ✅ |
 | BCSTM | `.bcstm` | Nintendo 3DS | ✅ | ✅ |
 | BCWAV | `.bcwav`, `.cwav` | Nintendo 3DS | ✅ | ✅ |
@@ -55,12 +64,21 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | DSP-ADPCM | `.dsp` | GameCube / Wii / 3DS | ✅ | ✅ |
 | HPS | `.hps` | GameCube (HAL Laboratory) | - | ✅ |
 | MobiClip mus1 | `.mo` | Pixter Multimedia | - | ✅ |
+| Nintendo 3DS Sound AAC | `.m4a` | Nintendo 3DS | ✅ | ✅ |
 | NUS3BANK | `.nus3bank`, `.nus3audio` | Nintendo Wii U / 3DS | ✅ | ✅ |
 | RWAV | `.brwav`, `.rwav` | Nintendo Wii | ✅ | ✅ |
 | SADL | `.sadl` | Nintendo DS (Level-5) | - | ✅ |
-| AGA (gbavideo) | `.aga` | Game Boy Advance (EZ-Flash GBA audio player) | ✅ | ✅ |
 | Wii Photo Channel AAC | `.m4a` | Wii | ✅ | ✅ |
-| Nintendo 3DS Sound AAC | `.m4a` | Nintendo 3DS | ✅ | ✅ |
+
+The audio codecs each Mobiclip container carries:
+
+| Audio Codec | MOFLEX (3DS) | MODS (DS) | MO (Wii) |
+|-------------|:------------:|:---------:|:--------:|
+| ADPCM | ✅ | ✅ | ✅ |
+| FastAudio | ✅ | ✅ | ✅ |
+| PCM | ✅ | ✅ | ✅ |
+| Vorbis | ➖ | ➖ | ✅ |
+| Codebook (SX) | ➖ | ✅ | ➖ |
 
 The DSP-ADPCM encoder derives its predictor coefficients over the whole
 stream, the same autocorrelation and Levinson refinement Nintendo's own
@@ -104,6 +122,8 @@ python3 encode.py nus3bank pcm input.wav
 
 NUS3BANK / NUS3AUDIO is written the same way (`nus3bank`, `adpcm` or `pcm`).
 
+### Bit-exact encoders
+
 Several encoders are written against a reference implementation and give
 its output exactly for the same input, which is how they are tested:
 
@@ -118,6 +138,8 @@ its output exactly for the same input, which is how they are tested:
 | AGV1 `.agv` container | GBA Video Studio | the header, frame table, audio padding and end marker |
 | AGV1 `.gba` ROM | gbavideo's Universal .GBA Video ROM Encoder | the whole ROM, for the same frames and PCM |
 | `.aga` | gbavideo's AGA studio (`aga_batch_encode.py`) | the whole file, for the same cover frame and PCM |
+
+### GBA Video Studio (AGV1 and AGA)
 
 AGV1 is the stream the EZ-Flash GBA Video Studio players of
 [gbavideo.github.io](https://gbavideo.github.io), made by Kestrel
@@ -153,6 +175,8 @@ python3 encode.py aga pcm song.flac
 ffmpeg -i song.flac -i cover.png -map 0:a -map 1:v -vf scale=240:160 -c:v agv -max_frame_bytes 9600 -c:a pcm_s8 -ac 1 -ar 16384 out.aga
 ```
 
+### More format notes
+
 A Super MOFLEX holds up to seven extra audio tracks (`--audio2` is
 repeatable, `--lang2 jpn,com` labels them) and keeps `.ass`/`.ssa`
 subtitles as ASS, which newer players render, as
@@ -181,6 +205,13 @@ decode-only (new files are written in the `mo` layout), and `vid2` seeking
 is not implemented. Its header size is not fixed (64 bytes on MOC2,
 240/284/288/292 on MOC3), so it is read from the header rather than assumed.
 
+The `fla2` / `fla3` payloads are Em-Flash (Flash 3-5) movies, rendered by the
+`emflash` decoder: shapes, text, buttons, sprites, masks and ActionScript 1;
+`-autoclick 2` presses on-screen buttons so games get past their menus,
+`-fla_frames N` sets the length, `-video_width`/`-video_height` render at any
+size; `-fla_data 1 -c copy -f data out.swf` writes the movie as an SWF file,
+`-fla_raw 1` the bare payload.
+
 Decode-only inputs (the FVMV, Caimans, and VX++ GBA Video cartridge families,
 First Hunt `.fv`, MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
@@ -189,20 +220,21 @@ TyStreams (and MFS VideoClip resources) are handled through an internal
 port of the `s3tots` tool, which losslessly rewraps them to MPEG-2 TS
 before FFmpeg reads them.
 
-TiVo `.ty` encoding (the `ty` muxer, `mpeg2video` + `mp2`/`ac3`) is ported
-from the ["tyffmpeg"](https://repo.mariocube.com/TiVo%20Restore%20Images/_Tools/tyffmpeg.zip)
-encoding library and targets the common Series 2 (Stand-Alone) container
-layout; it requires `--enable-gpl` and does not write `.ty+`'s trailing XML
-metadata block or Series 1/3-specific PES framing.
+TiVo `.ty` encoding (the `ty` muxer, `mpeg2video` + `mp2`/`ac3`) is ported from
+the
+["tyffmpeg"](https://repo.mariocube.com/TiVo%20Restore%20Images/_Tools/tyffmpeg.zip)
+encoding library and targets the common Series 2 (Stand-Alone) container layout;
+it requires `--enable-gpl` and does not write `.ty+`'s trailing XML metadata
+block or Series 1/3-specific PES framing.
 
 HVQM4 encoding (the `hvqm4` codec + muxer) is a from-scratch implementation:
 per-block DC prediction, greedy nest-basis matching pursuit for the AC/texture
 residual (in place of the original's VQ codebook), literal-block escape, and
-P-pictures with per-8x8 integer-pixel motion search plus intra fallback. It is built
-directly against the bundled decoder rather than any original Hudson Soft
+P-pictures with per-8x8 integer-pixel motion search plus intra fallback. It is
+built directly against the bundled decoder rather than any original Hudson Soft
 encoder. Half-pixel search, predictive AOT residuals, and B-pictures are not
-implemented yet. Set FFmpeg's `-g` option to control the I-picture interval
-(`-g 1` produces an all-intra stream).
+implemented yet. Set FFmpeg's `-g` option to control the I-picture interval (`-g
+1` produces an all-intra stream).
 
 ### Encoding ADS-era GBA Video
 
@@ -347,17 +379,17 @@ python3 encode.py topos aac movie.mkv --audio2 commentary.wav --audio2 dub.wav -
 [MIVF](https://github.com/Oldhimaster1/MIVF) is a 3DS homebrew movie player
 with its own container and codecs. `mivf` writes its files natively:
 
-- M2Y1 video at 400x240, keeping the source frame rate. The encoder
+* M2Y1 video at 400x240, keeping the source frame rate. The encoder
   (`-c:v m2y1`) is a port of the project's own native encoder and writes the
   same bytes. `--quantizer` sets its QP (default 34, 1-51). `--m2y2` range-codes
   the frames as M2Y2, which gives the same pictures in a file about 25-30%
   smaller.
-- Sound as `ia4m` (mono IMA ADPCM, the default) or `pc16` (16-bit PCM,
+* Sound as `ia4m` (mono IMA ADPCM, the default) or `pc16` (16-bit PCM,
   stereo), or `none`. Each frame carries exactly rate / fps samples, so the
   rate is picked to divide evenly: 44.1 kHz for 25 and 30 fps, 48 kHz for
   24000/1001, and 30 kHz for 29.97 fps (`--audio-rate` picks another one
   that fits).
-- A seek index at the end of the file, which the player reads instead of
+* A seek index at the end of the file, which the player reads instead of
   scanning.
 
 Pictures are centre-cropped to the screen's 5:3 shape and scaled into
@@ -381,13 +413,13 @@ and the muxer started as a port of LibBink's `binkenc`, and the files decode
 the same in FFmpeg's Bink decoder and in LibBink, pixel for pixel and sample
 for sample. They have not been tried in RAD's own player.
 
-- Video (`-c:v binkvideo`) keeps the source size and frame rate. Each 8x8
+* Video (`-c:v binkvideo`) keeps the source size and frame rate. Each 8x8
   block is coded as whichever of skip, motion copy, fill, two-colour pattern,
   intra DCT, motion-compensated inter DCT or raw costs least for the picture
   it gives (rate-distortion choice, motion search up to 15 pixels).
   `--bink-quality 0-10` sets the quality (default 3); `--quantizer 1-15` sets
   Bink's DCT quantiser directly (lower is finer). A keyframe every 120 frames.
-- Audio (`-c:a binkaudio_dct`) is Bink DCT audio, mono by default (`bink`),
+* Audio (`-c:a binkaudio_dct`) is Bink DCT audio, mono by default (`bink`),
   since LibBink plays mono only; `bink_stereo` writes stereo, which FFmpeg
   decodes. The source rate is kept up to 48 kHz. `--bink-audio-quality
   0-10` (default 6) sets how finely each band is quantised: 6 is about
@@ -416,7 +448,7 @@ RAD's `bink2w32.dll` as in FFmpeg. bink2enc is AGPL-3.0, so the encoder needs
 an FFmpeg built with `--enable-gpl --enable-version3` (see
 [Building](#building)), and binaries that include it are AGPL-licensed.
 
-- Video keeps the source size and frame rate, converted to full-range YUV.
+* Video keeps the source size and frame rate, converted to full-range YUV.
   32x32 macroblocks are coded as intra, skip, motion (one or four half-pel
   vectors) or motion plus residual, whichever costs least for the picture it
   gives. `--quantizer 1-36` sets the quantiser (default 12, lower is finer;
@@ -424,7 +456,7 @@ an FFmpeg built with `--enable-gpl --enable-version3` (see
   quantiser between 6 and 30 to meet the target. A keyframe every 125 frames,
   and another at each scene cut. An input frame identical to the one before
   is coded as a skipped frame.
-- Audio is the same Bink DCT audio as `bink`, mono by default.
+* Audio is the same Bink DCT audio as `bink`, mono by default.
 
 The Bink 2 decoder (`bink2video`, revisions `KB2a` to `KB2n`) started as a
 port of the one in [NihAV](https://nihav.org) by Kostya Shishkov and was then
@@ -481,6 +513,8 @@ corresponding `stereo3d` input mode.
 data and writes `name_left.mp4` / `name_right.mp4`, or just one eye with
 `--eyes left|right`, or the untouched stream with `--eyes packed`.
 
+## Using mobipeg
+
 ### Playback
 
 `encode.py play <file>` opens any supported input in a window without writing
@@ -500,22 +534,23 @@ a system player that cannot read these formats.
 
 ### Encoding from a link (GUI)
 
-The GUI's **Input File or URL** field also takes a web link (YouTube and
-[every other site yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)).
+The GUI's **Input File or URL** field also takes a web link (YouTube and [every
+other site yt-dlp
+supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md)).
 Press Encode and mobipeg downloads the video with
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), then encodes the downloaded file
 with the current settings:
 
-- The first time, it offers to download yt-dlp from its GitHub releases (the
+* The first time, it offers to download yt-dlp from its GitHub releases (the
   file is checked against the release's SHA-256 list) into mobipeg's settings
   folder (`~/Library/Application Support/mobipeg/bin` on macOS,
   `%APPDATA%\mobipeg\bin` on Windows, `~/.config/mobipeg/bin` on Linux).
-- Before every download it runs `yt-dlp -U`, so sites that changed keep
+* Before every download it runs `yt-dlp -U`, so sites that changed keep
   working; if that check cannot reach the network the installed copy is used.
-- The video is saved to the Output Dir (or your Downloads folder) as
+* The video is saved to the Output Dir (or your Downloads folder) as
   `Title [id].ext`, and the field switches to that file, so it can be
   re-encoded later without downloading again.
-- Links work in the Queue tab too (**Add link...**, or **Add to queue** with a
+* Links work in the Queue tab too (**Add link...**, or **Add to queue** with a
   link in the input field): each one is downloaded when its turn comes, then
   encoded with the settings it was queued with.
 
@@ -538,17 +573,9 @@ turn the check off.
 * [ffmpeg](https://ffmpeg.org/ffmpeg.html) is a command line toolbox to
   manipulate, convert and stream multimedia content.
 * [ffplay](https://ffmpeg.org/ffplay.html) is a minimalistic multimedia player.
-* [ffprobe](https://ffmpeg.org/ffprobe.html) is a simple analysis tool to inspect
-  multimedia content.
+* [ffprobe](https://ffmpeg.org/ffprobe.html) is a simple analysis tool to
+  inspect multimedia content.
 * Additional small tools such as `aviocat`, `ismindex` and `qt-faststart`.
-
-| Audio Codec | MOFLEX (3DS) | MODS (DS) | MO (Wii) |
-|-------------|:------------:|:---------:|:--------:|
-| ADPCM | ✅ | ✅ | ✅ |
-| FastAudio | ✅ | ✅ | ✅ |
-| PCM | ✅ | ✅ | ✅ |
-| Vorbis | ➖ | ➖ | ✅ |
-| Codebook (SX) | ➖ | ✅ | ➖ |
 
 ## Building
 
@@ -577,8 +604,9 @@ builds are configured with it, so their binaries are GPLv3.
 ## Documentation
 
 For full technical documentation of the MobiClip formats (video/audio codecs,
-container layouts, and platform requirements across the DS/3DS/Wii), see
-[The Mobiclip Formats](https://gist.github.com/quatric/3e2f0caa5c22a9a8b24d9cf1ffdfe860).
+container layouts, and platform requirements across the DS/3DS/Wii), see [The
+Mobiclip
+Formats](https://gist.github.com/quatric/3e2f0caa5c22a9a8b24d9cf1ffdfe860).
 
 The offline documentation is available in the **doc/** directory.
 
@@ -591,24 +619,23 @@ Coding examples are available in the **doc/examples** directory.
 
 ## License
 
-FFmpeg codebase is mainly LGPL-licensed with optional components licensed under
-GPL. Please refer to the LICENSE file for detailed information.
+The FFmpeg codebase is mainly LGPL-licensed with optional components licensed
+under GPL. Please refer to the LICENSE file for detailed information.
 
 The Bink 2 encoder (`libavcodec/bink2enc.c`) is ported from bink2enc and is
 licensed under the GNU Affero General Public License, version 3 or later.
 
-## Contributing
-
-Patches should be submitted to [Forgejo](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls) or the [ffmpeg-devel mailing list](https://lists.ffmpeg.org/mailman3/lists/ffmpeg-devel.ffmpeg.org/) using `git format-patch` or `git send-email`. Github pull requests should be avoided because they are not part of our review process and **will be ignored**.
-
-See [https://ffmpeg.org/developer.html](https://ffmpeg.org/developer.html) for more information.
-
 Copyright (c) 2026 quatric
 
+## Contributing
 
----
+mobipeg is a fork of FFmpeg. Bug reports and pull requests for mobipeg go to
+this repository. Changes to FFmpeg itself belong upstream, on
+[Forgejo](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls) or the [ffmpeg-devel
+mailing list](https://lists.ffmpeg.org/mailman3/lists/ffmpeg-devel.ffmpeg.org/);
+see the [FFmpeg developer documentation](https://ffmpeg.org/developer.html).
 
 ## Contact
 
-- Email: quatricsoftware@gmail.com
-- Discord: https://discord.gg/GDsUqK498S
+* Email: [quatricsoftware@gmail.com](mailto:quatricsoftware@gmail.com)
+* Discord: [discord.gg/GDsUqK498S](https://discord.gg/GDsUqK498S)
