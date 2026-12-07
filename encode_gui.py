@@ -2023,12 +2023,13 @@ class EncodeGUI(tk.Tk):
         self.refresh_extra_controls()
 
     def open_paths(self, paths):
-        """Files handed over by the OS (double-click, "Open with"): decode the first."""
+        """Files handed over by the OS (double-click, "Open with"): play the first."""
         paths = [p for p in paths if os.path.isfile(p)]
         if paths:
             self.dec_input_var.set(paths[0])
             self.notebook.select(self.decode_frame)
             self.lift()
+            self.run_play()
 
     def browse_file(self, var, filetypes=None):
         filename = filedialog.askopenfilename(

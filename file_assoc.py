@@ -10,6 +10,7 @@ images, ordinary audio) are never claimed.
   Apple event, which Tk hands to ::tk::mac::OpenDocument.
 * Windows and Linux: the packaged app registers itself for the current user
   when it starts (no installer, no admin rights) and gets the file in argv.
+The GUI plays a file opened this way (encode.py play).
 """
 
 import ast
