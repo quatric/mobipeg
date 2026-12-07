@@ -1,6 +1,11 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.5:
+- Web version at mobipeg.quatricsoftware.com: encode.py and ffmpeg/ffprobe (and VidInjector for Package CIA) compiled to WebAssembly, rebuilt from every commit; files never leave the computer
+- GUI: double-clicking a .mo, .moflex, .mods, .thp, .brstm or any other format the Decode tab reads plays it, on macOS, Windows and Linux
+- ffplay: a seek bar along the bottom of the window (move the mouse to show it, click or drag to jump), with the position and duration
+
 version 4.4.1:
 - AGV1 encoder: now a port of gbavideo's GBA Video Studio encoder and gives its frames byte for byte; -kbps (or -b:v) is the Studio's rate setting (150 by default), the threshold options override what it picks, and keyframes come once a second unless -g says otherwise
 
