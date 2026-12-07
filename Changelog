@@ -1,6 +1,10 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.6:
+- Web version: the browser tab's title shows a running job's progress (the percentage, or the time so far), and a check or cross when it ends in a tab you aren't looking at
+- Web version: page text, structured data, sitemap and llms.txt describe mobipeg for search engines and assistants
+
 version 4.5:
 - Web version at mobipeg.quatricsoftware.com: encode.py and ffmpeg/ffprobe (and VidInjector for Package CIA) compiled to WebAssembly, rebuilt from every commit; files never leave the computer
 - GUI: double-clicking a .mo, .moflex, .mods, .thp, .brstm or any other format the Decode tab reads plays it, on macOS, Windows and Linux
