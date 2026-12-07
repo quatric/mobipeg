@@ -13,22 +13,22 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | DPG | `.dpg` | Nintendo DS (MoonShell) | ✅ | ✅ |
 | Factor 5 DivX | `.vid` | GameCube (Factor 5) | ✅ | ✅ |
 | FastVideo DS | `.fv` | Nintendo DS | ✅ | ✅ |
-| FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | — | ✅ |
+| FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | - | ✅ |
 | Flipnote Studio | `.ppm` | Nintendo DS / DSi | ✅ | ✅ |
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
 | AGV1 | `.agv` | Game Boy Advance (EZ-Flash GBA Video Studio player) | ✅ | ✅ |
 | AGV1 GBA ROM | `.gba` | Game Boy Advance (any flashcart or emulator; gbavideo player built in) | ✅ | ✅ |
-| GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | — | ✅ (native, bit-exact; no Unicorn needed) |
+| GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | - | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
-| GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | — | ✅ |
-| GBA Video (CaimansPro) | `.gba` | Game Boy Advance | — | ✅ |
-| GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | — | ✅ |
+| GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | - | ✅ |
+| GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
+| GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | - | ✅ |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
 | Nintendo Channel | `.3gp` | Wii | ✅ | ✅ |
 | Nintendo 3DS Camera (2D / 3D) | `.avi` | Nintendo 3DS | ✅ | ✅ |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
-| MOC2 / MOC3 | `.mo` | Nintendo Wii (early MobiClip) | — | ✅ (`fla2`/`fla3` are Em-Flash (Flash 3-5) movies, rendered by the `emflash` decoder: shapes, text, buttons, sprites, masks and ActionScript 1; `-autoclick 2` presses on-screen buttons so games get past their menus, `-fla_frames N` sets the length, `-video_width`/`-video_height` render at any size; `-fla_data 1 -c copy -f data out.swf` writes the movie as an SWF file, `-fla_raw 1` the bare payload) |
+| MOC2 / MOC3 | `.mo` | Nintendo Wii (early MobiClip) | - | ✅ (`fla2`/`fla3` are Em-Flash (Flash 3-5) movies, rendered by the `emflash` decoder: shapes, text, buttons, sprites, masks and ActionScript 1; `-autoclick 2` presses on-screen buttons so games get past their menus, `-fla_frames N` sets the length, `-video_width`/`-video_height` render at any size; `-fla_data 1 -c copy -f data out.swf` writes the movie as an SWF file, `-fla_raw 1` the bare payload) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
@@ -53,11 +53,11 @@ This is the world's first OSS video encoder for Wii, 3DS, and DS Mobiclip Video.
 | BRSTM | `.brstm` | Nintendo Wii | ✅ | ✅ |
 | BTSND | `.btsnd` | Nintendo Wii U (boot sound) | ✅ | ✅ |
 | DSP-ADPCM | `.dsp` | GameCube / Wii / 3DS | ✅ | ✅ |
-| HPS | `.hps` | GameCube (HAL Laboratory) | — | ✅ |
-| MobiClip mus1 | `.mo` | Pixter Multimedia | — | ✅ |
+| HPS | `.hps` | GameCube (HAL Laboratory) | - | ✅ |
+| MobiClip mus1 | `.mo` | Pixter Multimedia | - | ✅ |
 | NUS3BANK | `.nus3bank`, `.nus3audio` | Nintendo Wii U / 3DS | ✅ | ✅ |
 | RWAV | `.brwav`, `.rwav` | Nintendo Wii | ✅ | ✅ |
-| SADL | `.sadl` | Nintendo DS (Level-5) | — | ✅ |
+| SADL | `.sadl` | Nintendo DS (Level-5) | - | ✅ |
 | AGA (gbavideo) | `.aga` | Game Boy Advance (EZ-Flash GBA audio player) | ✅ | ✅ |
 | Wii Photo Channel AAC | `.m4a` | Wii | ✅ | ✅ |
 | Nintendo 3DS Sound AAC | `.m4a` | Nintendo 3DS | ✅ | ✅ |
@@ -75,7 +75,7 @@ Decoding unwraps whichever combination it finds; `-compress 1` writes the
 compressed form.
 
 RWAV, FWAV and CWAV are the same single-sample wave container across three
-console generations — Wii `.brwav`, Wii U / Switch `.bfwav`, 3DS `.bcwav` —
+console generations (Wii `.brwav`, Wii U / Switch `.bfwav`, 3DS `.bcwav`)
 and share one demuxer and one muxer here. All three carry DSP-ADPCM
 (`adpcm_thp`, or `adpcm_thp_le` when the BOM says little-endian), planar
 PCM16 or planar PCM8, and all three store their channels as separate blocks
@@ -177,7 +177,7 @@ MOC2 and MOC3 are the two MobiClip container generations that predate the
 `moc3` demuxer covers the `fla2`, `gvi3` and `vid2` payload tags; `vid2`
 carries MOC5-style chunk headers, while `fla2` and `gvi3` are a raw
 bitstream whose frame boundaries are recovered by scanning. It is
-decode-only — new files are written in the `mo` layout — and `vid2` seeking
+decode-only (new files are written in the `mo` layout), and `vid2` seeking
 is not implemented. Its header size is not fixed (64 bytes on MOC2,
 240/284/288/292 on MOC3), so it is read from the header rather than assumed.
 
@@ -227,28 +227,28 @@ They also appear as separate GBA Video choices in the GUI. Both outputs are
 not bootable `.gba` ROMs.
 
 `-chunk_frames` sets how many frames share one codebook, trading size against
-sharpness — 30 frames of `testsrc2` span 37.9 KB at `1` and 10.9 KB at `32`,
+sharpness: 30 frames of `testsrc2` span 37.9 KB at `1` and 10.9 KB at `32`,
 for about 31 dB either way, because what actually compresses here is
 consecutive frames reusing the same entries. `-mode` picks the block geometry:
 the even modes keep one chroma sample for a whole block, the odd ones one per
 block row. Mode 5 is refused rather than encoded, because it declares two
 chroma samples for a three-row block and the decoder reads the third off the
-end of the entry into its neighbour — a ROM quirk the decoder reproduces
+end of the entry into its neighbour, a ROM quirk the decoder reproduces
 faithfully and that nothing can sensibly target. Modes 2, 3 and 4 have
 three-pixel-tall blocks, so they need a height divisible by three and cannot
 cover the GBA's 160 lines.
 
 Blobs go through one of two compressors, picked with `-compression`:
 
-* `0` (default) — the LZMA the ADS-era / Dragon Ball GT lineage runs
+* `0` (default): the LZMA the ADS-era / Dragon Ball GT lineage runs
   (`adslzmaenc.c`), stock LZMA with `lc=0, lp=0, pb=2` and no end marker, the
   exact inverse of the bundled decoder. Every probability-coded decision
   mirrors the decoder's bit-read one for one, which is what lets two
   independently-run range coders track one adaptive model without either side
   ever transmitting it. The match finder is a plain greedy hash-chain search
   with repeated-distance and short-rep preference, not a multi-pass optimal
-  parse — that costs ratio, not correctness.
-* `1` — the Hydrogen-era compressor (`majescoenc.c`) that Dora the Explorer and
+  parse; that costs ratio, not correctness.
+* `1`: the Hydrogen-era compressor (`majescoenc.c`) that Dora the Explorer and
   the rest of that lineage use instead: DEFLATE-shaped, but bits run most
   significant first out of little-endian halfwords, a block header is a bare
   2-bit type with no BFINAL, and the uncompressed size in each blob's prefix is
@@ -260,7 +260,7 @@ Both write the same 8-byte `[uint32 uncompressed_size][uint32 params]` prefix,
 and reading a bare `.mmstr` infers which compressor was used from the first
 blob rather than needing to be told.
 
-One caveat: this writes `.mmstr` resource files, not cartridges — nothing here
+One caveat: this writes `.mmstr` resource files, not cartridges; nothing here
 rebuilds a ROM. Audio is decode-only, since the cart's ADPCM has no encoder
 yet.
 
@@ -477,7 +477,7 @@ For layout 1 (right-first), exchange `al` for `ar`. Layouts 2/3 and 4/5 are
 top/bottom and side-by-side respectively and can be separated with the
 corresponding `stereo3d` input mode.
 
-`encode.py decode` does this automatically — it reads the layout from the side
+`encode.py decode` does this automatically: it reads the layout from the side
 data and writes `name_left.mp4` / `name_right.mp4`, or just one eye with
 `--eyes left|right`, or the untouched stream with `--eyes packed`.
 
@@ -555,7 +555,7 @@ turn the check off.
 Mobiclip **video encoding** (`-c:v mobiclip`, and therefore every `.mo` /
 `.moflex` / `.mods` output) is implemented as a fork of x264, so it is only
 compiled in when FFmpeg is configured with `--enable-libx264`. Configure
-without it and the `mobiclip` encoder is simply absent — decoding and the
+without it and the `mobiclip` encoder is simply absent. Decoding and the
 non-Mobiclip formats still work, which makes the omission easy to miss.
 
 The fork is required; stock x264 does not implement the Mobiclip bitstream:
