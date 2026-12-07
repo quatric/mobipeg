@@ -5,6 +5,8 @@ let worker = null;
 let tables = null;
 let busy = false;
 let blobUrls = [];
+let playRun = false;    // the running decode is for the Play tab
+let playQueued = false; // a file waits for the decoder to finish loading
 
 // ── theme: auto → light → dark ─────────────────────────────────────────────
 const THEMES = ["auto", "light", "dark"];
@@ -36,13 +38,13 @@ for (const z of $$(".drop")) {
     label.textContent = f ? `${f.name}  (${(f.size / 1048576).toFixed(1)} MiB)` : hint;
     refreshButtons();
   };
-  input.onchange = show;
+  input.onchange = () => { show(); if (input.id === "play-in") playFile(); };
   z.ondragover = (e) => { e.preventDefault(); z.classList.add("over"); };
   z.ondragleave = () => z.classList.remove("over");
   z.ondrop = (e) => {
     e.preventDefault();
     z.classList.remove("over");
-    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; show(); }
+    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; show(); if (input.id === "play-in") playFile(); }
   };
 }
 
@@ -126,6 +128,7 @@ function refreshButtons() {
   $("#dec-run").disabled = busy || !tables || !$("#dec-in").files[0];
   $("#ins-run").disabled = busy || !tables || !$("#ins-in").files[0];
   $("#cia-run").disabled = busy || !tables || !$("#cia-in").files[0];
+  $("#play-run").disabled = busy || !$("#play-in").files[0];
 }
 
 // POSIX-ish word split for the free-text option boxes.
@@ -227,7 +230,94 @@ document.addEventListener("click", (e) => {
   if (e.target.matches("[data-help]")) { e.preventDefault(); if (!busy && tables) run(["--help"], [], "Help"); }
 });
 
-const MIME = { mp4: "video/mp4", wav: "audio/wav", m4a: "audio/mp4", mkv: "video/x-matroska", avi: "video/x-msvideo" };
+const MIME = {
+  mp4: "video/mp4", m4v: "video/mp4", wav: "audio/wav", m4a: "audio/mp4", mkv: "video/x-matroska", avi: "video/x-msvideo",
+  webm: "video/webm", mov: "video/quicktime", mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg",
+  flac: "audio/flac", aac: "audio/aac",
+};
+const extOf = (name) => name.split(".").pop().toLowerCase();
+
+// ── Play tab: what the browser plays itself starts at once; anything else
+// goes through `encode.py decode` (MP4 / WAV) and plays when that is done.
+let playUrl = null;
+function resetPlayer() {
+  const v = $("#play-video");
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+  if (playUrl) URL.revokeObjectURL(playUrl);
+  playUrl = null;
+  $("#player").hidden = true;
+  $("#play-save").hidden = true;
+}
+function startPlayer(url, note) {
+  const v = $("#play-video");
+  v.onloadedmetadata = () => v.classList.toggle("audio", v.videoWidth === 0);
+  v.src = url;
+  $("#play-note").textContent = note;
+  $("#player").hidden = false;
+  v.play().catch(() => {}); // autoplay may be refused; the controls are there
+}
+// Resolves true once the browser has read the file's header, false if it can't.
+function playsNatively(url) {
+  return new Promise((resolve) => {
+    const probe = document.createElement("video");
+    const done = (ok) => { clearTimeout(timer); probe.onloadedmetadata = probe.onerror = null; probe.removeAttribute("src"); probe.load(); resolve(ok); };
+    const timer = setTimeout(() => done(false), 8000);
+    probe.preload = "metadata";
+    probe.onloadedmetadata = () => done(probe.duration > 0 || probe.videoWidth > 0);
+    probe.onerror = () => done(false);
+    probe.src = url;
+  });
+}
+async function playFile() {
+  const f = $("#play-in").files[0];
+  if (!f || busy) return;
+  resetPlayer();
+  const type = f.type || MIME[extOf(f.name)] || "";
+  if (type && $("#play-video").canPlayType(type)) {
+    const url = URL.createObjectURL(f);
+    if (await playsNatively(url)) {
+      playUrl = url;
+      startPlayer(url, `${f.name}, played directly by your browser.`);
+      status("Playing", "ok");
+      return;
+    }
+    URL.revokeObjectURL(url);
+  }
+  if (!tables) {
+    playQueued = true;
+    status("Loading the decoder; the file plays as soon as it is ready…", "busy");
+    return;
+  }
+  // decode writes MPEG-4 Part 2, which no browser plays; its --ffmpeg-args come
+  // after its own -c:v, so H.264 in 4:2:0 replaces it for playback.
+  const ff = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p"];
+  const secs = parseFloat($("#play-limit").value);
+  if (secs > 0) ff.unshift("-t", String(secs));
+  playRun = true;
+  run(["decode", `/work/in/${f.name}`, "--eyes", $("#play-eyes").value, "--ffmpeg-args", ff.join(" ")], [f], "Decoding for playback");
+}
+$("#play-run").onclick = playFile;
+function showPlayOutputs(outputs, name) {
+  const o = outputs.find((x) => ["mp4", "wav", "m4a"].includes(extOf(x.name)));
+  if (!o) {
+    showOutputs(outputs);
+    $("#play-note").textContent = "Nothing playable came out of this file; see the console output.";
+    $("#player").hidden = false;
+    return false;
+  }
+  const ext = extOf(o.name);
+  playUrl = URL.createObjectURL(new Blob([o.buffer], { type: MIME[ext] }));
+  const save = $("#play-save");
+  save.href = playUrl;
+  save.download = o.name.split("/").pop();
+  const n = o.buffer.byteLength;
+  save.textContent = `Save as .${ext} (${n < 1048576 ? `${Math.ceil(n / 1024)} KiB` : `${(n / 1048576).toFixed(1)} MiB`})`;
+  save.hidden = false;
+  startPlayer(playUrl, `${name}, decoded in your browser.`);
+  return true;
+}
 function showOutputs(outputs) {
   const list = $("#outputs");
   list.replaceChildren();
@@ -283,6 +373,7 @@ function start() {
 }
 $("#stop").onclick = () => {
   busy = false;
+  playRun = false;
   tables = null;
   refreshButtons();
   print("Stopped.", "err");
@@ -302,12 +393,17 @@ function onMessage({ data }) {
       if (data.version) $("#version").textContent = data.version;
       status("Ready", "ok");
       refreshButtons();
+      if (playQueued) { playQueued = false; playFile(); }
       break;
     case "done":
       busy = false;
       refreshButtons();
-      showOutputs(data.outputs);
-      status(data.code === 0 ? "Finished" : `Failed (exit code ${data.code})`, data.code === 0 ? "ok" : "fail");
+      let playing = false;
+      if (playRun) {
+        playRun = false;
+        if (data.code === 0) playing = showPlayOutputs(data.outputs, $("#play-in").files[0]?.name || "");
+      } else showOutputs(data.outputs);
+      status(data.code === 0 ? (playing ? "Playing" : "Finished") : `Failed (exit code ${data.code})`, data.code === 0 ? "ok" : "fail");
       break;
     case "fatal":
       status(`Could not start: ${data.text}`, "fail");

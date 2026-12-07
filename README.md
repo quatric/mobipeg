@@ -7,7 +7,8 @@ writes many other console and handheld audio and video formats.
 **Try it in your browser:**
 [mobipeg.quatricsoftware.com](https://mobipeg.quatricsoftware.com) runs this
 repo's own `encode.py` and ffmpeg, compiled to WebAssembly from the latest
-commit. Files stay on your computer.
+commit. Its Play tab plays any supported file right in the page. Files stay on
+your computer.
 
 ## Formats
 

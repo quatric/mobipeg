@@ -6,6 +6,7 @@
 
 - Encode any video to Wii Mobiclip .mo, 3DS Mobiclip .moflex (2D or 3D), DS Mobiclip .mods, GameCube/Wii THP, HVQM4, DS ActImagine VX, RocketVideo, DPG, Flipnote, GBA video (.mmstr, EZ-Flash .agv/.aga, playable .gba ROMs), Bink, 3DS Camera AVI, Topos player MKV and more.
 - Encode audio to BRSTM, BCSTM, BFSTM, DSP-ADPCM and other Nintendo stream formats.
+- Play any of those right in the page (choose a file and it starts playing).
 - Decode any of those back to MP4 / WAV / PNG.
 - Package a 3DS video as an installable CIA (VidInjector9002, also compiled to WebAssembly).
 - Inspect a .moflex file before using it.
