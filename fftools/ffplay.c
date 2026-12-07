@@ -1580,6 +1580,96 @@ static int video_open(VideoState *is)
 }
 
 /* display the current picture, if any */
+/* Seek bar along the bottom of the window, shown while the mouse is active or
+ * playback is paused: click or drag on it to jump anywhere in the file. */
+#define SEEKBAR_H      36
+#define SEEKBAR_MARGIN 12
+static int seekbar_dragging;   /* left button went down on the bar and is still held */
+static double seekbar_drag_frac;
+static int seekbar_mouse_y = -1;
+
+static int seekbar_shown(VideoState *is)
+{
+    return is->ic && is->ic->duration > 0 && is->width > 2 * SEEKBAR_MARGIN &&
+           (!cursor_hidden || is->paused || seekbar_dragging);
+}
+
+static int seekbar_hit(VideoState *is, int y)
+{
+    return seekbar_shown(is) && y >= is->height - SEEKBAR_H;
+}
+
+static double seekbar_frac_at(VideoState *is, int x)
+{
+    return av_clipd((double)(x - SEEKBAR_MARGIN) / (is->width - 2 * SEEKBAR_MARGIN), 0, 1);
+}
+
+/* 3x5 pixel glyphs for "0123456789:/", one bit per pixel, rows top to bottom */
+static void seekbar_text(int x, int y, const char *text)
+{
+    static const uint16_t glyphs[] = {
+        0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF, 0x0410, 0x12A4,
+    };
+    const int px = 2;
+    for (; *text; text++, x += 4 * px) {
+        const char *at = strchr("0123456789:/", *text);
+        if (!at)
+            continue;
+        for (int bit = 0; bit < 15; bit++) {
+            if (glyphs[at - "0123456789:/"] & (0x4000 >> bit)) {
+                SDL_Rect r = { x + bit % 3 * px, y + bit / 3 * px, px, px };
+                SDL_RenderFillRect(renderer, &r);
+            }
+        }
+    }
+}
+
+static void seekbar_time(char *buf, size_t size, double t, int hours)
+{
+    int s = t > 0 ? (int)t : 0;
+    if (hours)
+        snprintf(buf, size, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60);
+    else
+        snprintf(buf, size, "%d:%02d", s / 60, s % 60);
+}
+
+static double get_master_clock(VideoState *is);
+
+static void seekbar_draw(VideoState *is)
+{
+    double dur = is->ic->duration / (double)AV_TIME_BASE, pos, frac;
+    int track_w = is->width - 2 * SEEKBAR_MARGIN, y0 = is->height - SEEKBAR_H;
+    char cur[16], total[16], label[40];
+    SDL_BlendMode mode;
+
+    if (seekbar_dragging) {
+        pos = seekbar_drag_frac * dur;
+    } else {
+        pos = get_master_clock(is);
+        if (is->ic->start_time != AV_NOPTS_VALUE)
+            pos -= is->ic->start_time / (double)AV_TIME_BASE;
+        if (isnan(pos))
+            pos = 0;
+    }
+    frac = av_clipd(pos / dur, 0, 1);
+
+    SDL_GetRenderDrawBlendMode(renderer, &mode);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 160);
+    SDL_RenderFillRect(renderer, &(SDL_Rect){ 0, y0, is->width, SEEKBAR_H });
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 90);
+    SDL_RenderFillRect(renderer, &(SDL_Rect){ SEEKBAR_MARGIN, is->height - 12, track_w, 4 });
+    SDL_SetRenderDrawColor(renderer, 47, 127, 216, 255); /* the GUI's accent */
+    SDL_RenderFillRect(renderer, &(SDL_Rect){ SEEKBAR_MARGIN, is->height - 12, (int)(track_w * frac), 4 });
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    SDL_RenderFillRect(renderer, &(SDL_Rect){ SEEKBAR_MARGIN + (int)(track_w * frac) - 5, is->height - 15, 10, 10 });
+    seekbar_time(cur, sizeof(cur), pos, dur >= 3600);
+    seekbar_time(total, sizeof(total), dur, dur >= 3600);
+    snprintf(label, sizeof(label), "%s/%s", cur, total);
+    seekbar_text(SEEKBAR_MARGIN, y0 + 6, label);
+    SDL_SetRenderDrawBlendMode(renderer, mode);
+}
+
 static void video_display(VideoState *is)
 {
     if (!is->width)
@@ -1591,6 +1681,8 @@ static void video_display(VideoState *is)
         video_audio_display(is);
     else if (is->video_st && is->pictq.rindex_shown)
         video_image_display(is);
+    if (seekbar_shown(is))
+        seekbar_draw(is);
     list_view_draw(list);
     SDL_RenderPresent(renderer);
 }
@@ -1703,6 +1795,20 @@ static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
             is->seek_flags |= AVSEEK_FLAG_BYTE;
         is->seek_req = 1;
         SDL_CondSignal(is->continue_read_thread);
+    }
+}
+
+/* jump to `frac` (0..1) of the file: by time when the duration is known, else by bytes */
+static void seek_to_fraction(VideoState *is, double frac)
+{
+    if (is->seek_by_bytes || is->ic->duration <= 0) {
+        uint64_t size = avio_size(is->ic->pb);
+        stream_seek(is, size * frac, 0, 1);
+    } else {
+        int64_t ts = frac * is->ic->duration;
+        if (is->ic->start_time != AV_NOPTS_VALUE)
+            ts += is->ic->start_time;
+        stream_seek(is, ts, 0, 0);
     }
 }
 
@@ -3860,9 +3966,11 @@ static void refresh_loop_wait_event(VideoState *is, SDL_Event *event) {
             exit_status = 123;
             do_exit(is);
         }
-        if (!cursor_hidden && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY) {
+        if (!cursor_hidden && av_gettime_relative() - cursor_last_shown > CURSOR_HIDE_DELAY &&
+            !seekbar_dragging && !seekbar_hit(is, seekbar_mouse_y)) {
             SDL_ShowCursor(0);
             cursor_hidden = 1;
+            is->force_refresh = 1; /* takes the seek bar away */
         }
         if (remaining_time > 0.0) {
             if (!wait_for_events)
@@ -4248,6 +4356,13 @@ static void event_loop(VideoState *cur_stream)
                     list_choose(cur_stream, chosen);
                 break;
             }
+            if (event.button.button == SDL_BUTTON_LEFT && seekbar_hit(cur_stream, event.button.y)) {
+                seekbar_dragging = 1;
+                seekbar_drag_frac = seekbar_frac_at(cur_stream, event.button.x);
+                seek_to_fraction(cur_stream, seekbar_drag_frac);
+                cur_stream->force_refresh = 1;
+                break;
+            }
             if (event.button.button == SDL_BUTTON_LEFT) {
                 static int64_t last_mouse_left_click = 0;
                 if (av_gettime_relative() - last_mouse_left_click <= 500000) {
@@ -4265,8 +4380,17 @@ static void event_loop(VideoState *cur_stream)
                 cursor_hidden = 0;
             }
             cursor_last_shown = av_gettime_relative();
-            if (event.type == SDL_MOUSEMOTION)
+            if (event.type == SDL_MOUSEMOTION) {
                 list_view_hover(list, event.motion.x, event.motion.y);
+                seekbar_mouse_y = event.motion.y;
+                if (cur_stream->ic && cur_stream->ic->duration > 0)
+                    cur_stream->force_refresh = 1; /* bring the seek bar up (also when paused) */
+                if (seekbar_dragging) {
+                    seekbar_drag_frac = seekbar_frac_at(cur_stream, event.motion.x);
+                    seek_to_fraction(cur_stream, seekbar_drag_frac);
+                    break;
+                }
+            }
             if (event.type == SDL_MOUSEBUTTONDOWN) {
                 if (event.button.button != SDL_BUTTON_RIGHT)
                     break;
@@ -4277,10 +4401,8 @@ static void event_loop(VideoState *cur_stream)
                 x = event.motion.x;
             }
                 if (cur_stream->seek_by_bytes || cur_stream->ic->duration <= 0) {
-                    uint64_t size =  avio_size(cur_stream->ic->pb);
-                    stream_seek(cur_stream, size*x/cur_stream->width, 0, 1);
+                    seek_to_fraction(cur_stream, x / cur_stream->width);
                 } else {
-                    int64_t ts;
                     int ns, hh, mm, ss;
                     int tns, thh, tmm, tss;
                     tns  = cur_stream->ic->duration / 1000000LL;
@@ -4295,11 +4417,14 @@ static void event_loop(VideoState *cur_stream)
                     av_log(NULL, AV_LOG_INFO,
                            "Seek to %2.0f%% (%2d:%02d:%02d) of total duration (%2d:%02d:%02d)       \n", frac*100,
                             hh, mm, ss, thh, tmm, tss);
-                    ts = frac * cur_stream->ic->duration;
-                    if (cur_stream->ic->start_time != AV_NOPTS_VALUE)
-                        ts += cur_stream->ic->start_time;
-                    stream_seek(cur_stream, ts, 0, 0);
+                    seek_to_fraction(cur_stream, frac);
                 }
+            break;
+        case SDL_MOUSEBUTTONUP:
+            if (event.button.button == SDL_BUTTON_LEFT && seekbar_dragging) {
+                seekbar_dragging = 0;
+                cur_stream->force_refresh = 1;
+            }
             break;
         case SDL_WINDOWEVENT:
             switch (event.window.event) {
@@ -4549,6 +4674,7 @@ void show_help_default(const char *opt, const char *arg)
            "                    the left half of the shuffle button lowers its seed, the right half raises it\n"
            "mouse over (i)      show the metadata of that chapter list entry\n"
            "right mouse click   seek to percentage in file corresponding to fraction of width\n"
+           "seek bar            move the mouse to show it, click or drag it to jump\n"
            "left double-click   toggle full screen\n"
            );
 }

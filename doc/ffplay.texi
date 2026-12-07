@@ -297,6 +297,10 @@ button. Clicking the same button again flips the order, and ties are resolved
 by the columns clicked before. The shuffle button orders the list by a seed
 that its left half lowers and its right half raises.
 
+@item seek bar
+Move the mouse to show the bar along the bottom of the window; click or drag it to jump
+anywhere in the file.
+
 @item right mouse click
 Seek to percentage in file corresponding to fraction of width.
 
