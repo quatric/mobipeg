@@ -1,6 +1,9 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.6.1:
+- GUI: fixed a crash at startup on older macOS (Catalina) caused by an older bundled sentry-sdk rejecting an option; error reporting now never blocks startup
+
 version 4.6:
 - Web version: the browser tab's title shows a running job's progress (the percentage, or the time so far), and a check or cross when it ends in a tab you aren't looking at
 - Web version: page text, structured data, sitemap and llms.txt describe mobipeg for search engines and assistants
