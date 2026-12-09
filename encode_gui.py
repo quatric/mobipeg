@@ -26,11 +26,22 @@ try:
                 return None
         return event
 
-    sentry_sdk.init(
-        dsn="https://9cff5a454488188a77ee0c3a043d7c94@o107347.ingest.us.sentry.io/4512040240480256",
-        send_default_pii=True,
-        before_send=_sentry_before_send,
-    )
+    _SENTRY_DSN = "https://9cff5a454488188a77ee0c3a043d7c94@o107347.ingest.us.sentry.io/4512040240480256"
+    try:
+        sentry_sdk.init(
+            dsn=_SENTRY_DSN,
+            send_default_pii=True,
+            before_send=_sentry_before_send,
+        )
+    except TypeError:
+        # Older sentry-sdk (e.g. the build used for macOS Catalina) rejects
+        # send_default_pii; reporting is optional, so never block startup on it.
+        try:
+            sentry_sdk.init(dsn=_SENTRY_DSN, before_send=_sentry_before_send)
+        except Exception:
+            pass
+    except Exception:
+        pass
 except ImportError:
     pass
 
@@ -69,7 +80,7 @@ _script_dir = (
 ENCODE_SCRIPT = os.path.join(_script_dir, "encode.py")
 
 # Shown in the title bar; keep in step with version_info.txt and the release tag.
-MOBIPEG_VERSION = "4.6"
+MOBIPEG_VERSION = "4.6.1"
 
 
 # One source of truth for what the decoder accepts: (family, extensions).
