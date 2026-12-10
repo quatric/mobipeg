@@ -598,6 +598,15 @@ cd .. && PKG_CONFIG_PATH="$PWD/x264-install/lib/pkgconfig" \
 
 Confirm with `ffmpeg -encoders | grep mobiclip`.
 
+### Legacy Mac build
+
+`scripts/build-legacy-mac.sh` builds `ffmpeg` and `ffprobe` for old Macs: one binary with a PowerPC slice
+(Mac OS X 10.3 and later, G3 and up) and an i386 slice (10.4 and later), where the regular macOS build needs 11.0.
+It runs in the `powerpc-apple-darwin8` cross toolchain
+(`ghcr.io/variantxyz/gcc-powerpc-apple-darwin8:build-gcc-14.2-MacOSXSDK10.4u`, with clang, nasm and pkg-config
+added), as the release workflow does, builds in the x264 fork, and checks that the PowerPC slice only uses what
+Mac OS X 10.3.9 has. The release carries it as `mobipeg-macos-legacy-ppc-i386.tar.gz`.
+
 The Bink 2 encoder (`bink2video`) is AGPL-3.0, so it is only built when
 `--enable-version3` is added to the configure line as well.  The release
 builds are configured with it, so their binaries are GPLv3.

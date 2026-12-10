@@ -1052,6 +1052,33 @@ jobs:
           path: mobipeg-macos-universal.tar.gz
           retention-days: 7
 
+  build-macos-legacy:
+    # Mac OS X 10.3-10.10 on PowerPC and Intel, cross-built with GCC 14 for PowerPC and cctools' ld64
+    # (scripts/build-legacy-mac.sh). Command-line tools only, with the codecs written in this tree.
+    runs-on: ubuntu-latest
+    container: ghcr.io/variantxyz/gcc-powerpc-apple-darwin8:build-gcc-14.2-MacOSXSDK10.4u
+    steps:
+      - uses: actions/checkout@v5
+      - run: apt-get update && apt-get install -y clang git nasm pkgconf curl xz-utils make
+      - run: scripts/build-legacy-mac.sh
+      - name: Check PowerPC and i386
+        run: |
+          T=powerpc-apple-darwin8
+          for f in ffmpeg ffprobe; do
+            # the PowerPC slice may be marked ppc750 (G3 and later), so not "ppc" exactly
+            case $($T-lipo -info build/legacy/out/$f) in *ppc*i386*) ;; *) echo "$f is not PowerPC + i386" >&2; exit 1 ;; esac
+            $T-otool -arch ppc -l build/legacy/out/$f | grep -A2 LC_VERSION_MIN_MACOSX | grep -q 'version 10.3'
+          done
+      - name: Package
+        run: |
+          mkdir -p out
+          tar -C build/legacy/out -czf out/mobipeg-macos-legacy-ppc-i386.tar.gz ffmpeg ffprobe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobipeg-macos-legacy-ppc-i386
+          path: out/mobipeg-macos-legacy-ppc-i386.tar.gz
+          retention-days: 7
+
   # Build GUI App using PyInstaller
   # ─────────────────────────────────────────────────────────────────────────
   build-gui:
@@ -1383,7 +1410,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build-linux, build-windows, build-macos, build-gui]
+    needs: [build-linux, build-windows, build-macos, build-macos-legacy, build-gui]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
