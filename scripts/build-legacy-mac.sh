@@ -124,7 +124,7 @@ for arch in ppc i386; do
       --extra-libs="$LIBS" > configure.log 2>&1 ||
       { tail -40 configure.log; tail -60 ffbuild/config.log; exit 1; }
     if [ $MAINSTUB = 1 ]; then
-      printf '%s\n' 'fftools/ffmpeg.o fftools/ffprobe.o: CFLAGS += -Dmain=legacy_real_main' \
+      printf '%s\n' 'fftools/ffmpeg.o fftools/ffprobe.o: CFLAGS += -Dmain=legacy_real_main -Wno-error=missing-prototypes' \
         "LDFLAGS := $BLD/main-stub.o \$(LDFLAGS)" >> ffbuild/config.mak
     fi
     make -k -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 ||
