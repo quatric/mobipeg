@@ -127,7 +127,8 @@ for arch in ppc i386; do
       printf '%s\n' 'fftools/ffmpeg.o fftools/ffprobe.o: CFLAGS += -Dmain=legacy_real_main' \
         "LDFLAGS := $BLD/main-stub.o \$(LDFLAGS)" >> ffbuild/config.mak
     fi
-    make -k -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 || { tail -40 make.log; exit 1; })
+    make -k -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 ||
+      { grep -n -B3 -A12 -E "rror|ld: |Undefined" make.log | head -120; tail -15 make.log; exit 1; })
 done
 
 for p in ffmpeg ffprobe; do
