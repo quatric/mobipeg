@@ -104,9 +104,14 @@ for arch in ppc i386; do
     make -j"$JOBS" > make.log 2>&1 && make install-lib-static > install.log 2>&1) ||
     { ls -la "$X" | head -20; cat "$X/config.log" 2>&1 | tail -n 40; tail -n 40 "$X/make.log" 2>&1; exit 1; }
   LIBS=$(libs_for $arch)
-  # PowerPC calls reach +/-16 MB and the text is bigger: put crt1's start and main together at the front
-  LDORDER=
-  if [ $arch = ppc ]; then printf '%s\n' __start _main > "$BLD/order.txt"; LDORDER="-Wl,-order_file,$BLD/order.txt"; fi
+  # PowerPC calls reach +/-16 MB and the text is bigger. crt1.o calls main directly and the linker cannot put an
+  # island there, so main is a small stub right after crt1 that calls the real one (fftools' main, renamed)
+  LDORDER=; MAINSTUB=0
+  if [ $arch = ppc ]; then
+    printf 'int legacy_real_main(int, char **);\nint main(int argc, char **argv) { return legacy_real_main(argc, argv); }\n' > "$BLD/main-stub.c"
+    $T-gcc -isysroot "$SDK" -mmacosx-version-min=10.3 -O1 -c "$BLD/main-stub.c" -o "$BLD/main-stub.o"
+    MAINSTUB=1
+  fi
   echo "== $arch: ffmpeg"
   (cd "$BLD" && export PKG_CONFIG_PATH=$BLD/x264-prefix/lib/pkgconfig PKG_CONFIG_LIBDIR=$BLD/x264-prefix/lib/pkgconfig &&
     "$TOP/configure" --target-os=darwin $FARCH --enable-cross-compile --cc="$BLD/legacy-cc" --cxx="$BLD/legacy-cxx" \
@@ -118,6 +123,10 @@ for arch in ppc i386; do
       --extra-ldflags="-mmacosx-version-min=$min -L$BLD/x264-prefix/lib -Wl,-dead_strip_dylibs $LDORDER" \
       --extra-libs="$LIBS" > configure.log 2>&1 ||
       { tail -40 configure.log; tail -60 ffbuild/config.log; exit 1; }
+    if [ $MAINSTUB = 1 ]; then
+      printf '%s\n' 'fftools/ffmpeg.o fftools/ffprobe.o: CFLAGS += -Dmain=legacy_real_main' \
+        "LDFLAGS := $BLD/main-stub.o \$(LDFLAGS)" >> ffbuild/config.mak
+    fi
     make -k -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 || { tail -40 make.log; exit 1; })
 done
 
