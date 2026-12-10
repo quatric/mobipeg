@@ -104,30 +104,20 @@ for arch in ppc i386; do
     make -j"$JOBS" > make.log 2>&1 && make install-lib-static > install.log 2>&1) ||
     { ls -la "$X" | head -20; cat "$X/config.log" 2>&1 | tail -n 40; tail -n 40 "$X/make.log" 2>&1; exit 1; }
   LIBS=$(libs_for $arch)
-  # PowerPC calls reach +/-16 MB and the text is bigger. crt1.o calls main directly and the linker cannot put an
-  # island there, so main is a small stub right after crt1 that calls the real one (fftools' main, renamed);
-  # -fno-reorder-functions keeps GCC from moving main into __text_startup, after all the other code
-  LDORDER=; MAINSTUB=0
-  if [ $arch = ppc ]; then
-    printf 'int legacy_real_main(int, char **);\nint main(int argc, char **argv) { return legacy_real_main(argc, argv); }\n' > "$BLD/main-stub.c"
-    $T-gcc -isysroot "$SDK" -mmacosx-version-min=10.3 -O1 -fno-reorder-functions -c "$BLD/main-stub.c" -o "$BLD/main-stub.o"
-    MAINSTUB=1
-  fi
+  # PowerPC calls reach +/-16 MB, and crt1.o's call to main cannot get a branch island: the PowerPC program has to be
+  # under 16 MB of code, so it is built for size
+  SMALL=; [ $arch = ppc ] && SMALL="--enable-small"
   echo "== $arch: ffmpeg"
   (cd "$BLD" && export PKG_CONFIG_PATH=$BLD/x264-prefix/lib/pkgconfig PKG_CONFIG_LIBDIR=$BLD/x264-prefix/lib/pkgconfig &&
     "$TOP/configure" --target-os=darwin $FARCH --enable-cross-compile --cc="$BLD/legacy-cc" --cxx="$BLD/legacy-cxx" \
       --ar=$T-ar --ranlib=$T-ranlib --nm=$T-nm --strip=$T-strip \
       --disable-autodetect --disable-doc --disable-debug --disable-network --disable-ffplay \
-      --disable-avdevice --enable-static --disable-shared --enable-gpl --enable-version3 --enable-libx264 \
+      --disable-avdevice --enable-static --disable-shared --enable-gpl --enable-version3 --enable-libx264 $SMALL \
       --pkg-config=pkg-config --pkg-config-flags=--static \
       --extra-cflags="-mmacosx-version-min=$min -I$BLD/x264-prefix/include" \
-      --extra-ldflags="-mmacosx-version-min=$min -L$BLD/x264-prefix/lib -Wl,-dead_strip_dylibs $LDORDER" \
+      --extra-ldflags="-mmacosx-version-min=$min -L$BLD/x264-prefix/lib -Wl,-dead_strip_dylibs -Wl,-dead_strip" \
       --extra-libs="$LIBS" > configure.log 2>&1 ||
       { tail -40 configure.log; tail -60 ffbuild/config.log; exit 1; }
-    if [ $MAINSTUB = 1 ]; then
-      printf '%s\n' 'fftools/ffmpeg.o fftools/ffprobe.o: CFLAGS += -Dmain=legacy_real_main -Wno-error=missing-prototypes' \
-        "LDFLAGS := $BLD/main-stub.o \$(LDFLAGS)" >> ffbuild/config.mak
-    fi
     make -k -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 ||
       { grep -n -B3 -A12 -E "rror|ld: |Undefined" make.log | head -120; tail -15 make.log; exit 1; })
 done
