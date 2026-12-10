@@ -1060,7 +1060,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: apt-get update && apt-get install -y clang git nasm pkgconf curl xz-utils make
-      - run: scripts/build-legacy-mac.sh
+      - run: sh -x scripts/build-legacy-mac.sh
       - name: Check PowerPC and i386
         run: |
           T=powerpc-apple-darwin8
