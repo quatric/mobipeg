@@ -105,11 +105,12 @@ for arch in ppc i386; do
     { ls -la "$X" | head -20; cat "$X/config.log" 2>&1 | tail -n 40; tail -n 40 "$X/make.log" 2>&1; exit 1; }
   LIBS=$(libs_for $arch)
   # PowerPC calls reach +/-16 MB and the text is bigger. crt1.o calls main directly and the linker cannot put an
-  # island there, so main is a small stub right after crt1 that calls the real one (fftools' main, renamed)
+  # island there, so main is a small stub right after crt1 that calls the real one (fftools' main, renamed);
+  # -fno-reorder-functions keeps GCC from moving main into __text_startup, after all the other code
   LDORDER=; MAINSTUB=0
   if [ $arch = ppc ]; then
     printf 'int legacy_real_main(int, char **);\nint main(int argc, char **argv) { return legacy_real_main(argc, argv); }\n' > "$BLD/main-stub.c"
-    $T-gcc -isysroot "$SDK" -mmacosx-version-min=10.3 -O1 -c "$BLD/main-stub.c" -o "$BLD/main-stub.o"
+    $T-gcc -isysroot "$SDK" -mmacosx-version-min=10.3 -O1 -fno-reorder-functions -c "$BLD/main-stub.c" -o "$BLD/main-stub.o"
     MAINSTUB=1
   fi
   echo "== $arch: ffmpeg"
