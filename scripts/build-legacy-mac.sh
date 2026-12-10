@@ -81,7 +81,12 @@ for arch in ppc i386; do
   BLD=$B/ffmpeg-$arch
   rm -rf "$BLD"; mkdir -p "$BLD"
   printf '#!/bin/sh\nexec %s "$@"\n' "$(cc_for $arch)" > "$BLD/legacy-cc"
-  chmod +x "$BLD/legacy-cc"
+  case $arch in
+  ppc)  CXXCMD=$(echo "$(cc_for ppc)" | sed "s/^$T-gcc/$T-g++/") ;;
+  i386) CXXCMD=$(echo "$(cc_for i386)" | sed 's/^clang/clang++/') ;;
+  esac
+  printf '#!/bin/sh\nexec %s "$@"\n' "$CXXCMD" > "$BLD/legacy-cxx"
+  chmod +x "$BLD/legacy-cc" "$BLD/legacy-cxx"
   case $arch in
   ppc)  min=10.3; XHOST=powerpc-apple-darwin; XEXTRA=--disable-asm; FARCH="--arch=ppc --cpu=g3 --enable-altivec --enable-runtime-cpudetect" ;;
   i386) min=10.4; XHOST=i686-apple-darwin; XEXTRA=; FARCH="--arch=x86_32 --cpu=pentium-m --disable-inline-asm" ;;
@@ -101,7 +106,7 @@ for arch in ppc i386; do
   LIBS=$(libs_for $arch)
   echo "== $arch: ffmpeg"
   (cd "$BLD" && export PKG_CONFIG_PATH=$BLD/x264-prefix/lib/pkgconfig PKG_CONFIG_LIBDIR=$BLD/x264-prefix/lib/pkgconfig &&
-    "$TOP/configure" --target-os=darwin $FARCH --enable-cross-compile --cc="$BLD/legacy-cc" \
+    "$TOP/configure" --target-os=darwin $FARCH --enable-cross-compile --cc="$BLD/legacy-cc" --cxx="$BLD/legacy-cxx" \
       --ar=$T-ar --ranlib=$T-ranlib --nm=$T-nm --strip=$T-strip \
       --disable-autodetect --disable-doc --disable-debug --disable-network --disable-ffplay \
       --disable-avdevice --enable-static --disable-shared --enable-gpl --enable-version3 --enable-libx264 \

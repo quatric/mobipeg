@@ -8243,7 +8243,10 @@ case $target_os in
 esac
 
 if ! enabled_any memalign posix_memalign aligned_malloc; then
-    if enabled_any asm inline_asm; then
+    if test "$target_os" = darwin; then
+        # Mac OS X before 10.6 has none of these, but its malloc is 16-byte aligned (legacy PowerPC/i386 builds)
+        warn "No aligned allocation function; relying on Mac OS X malloc's 16-byte alignment."
+    elif enabled_any asm inline_asm; then
         die "ERROR: Building with assembly enabled is not supported on platforms "\
             "without aligned memory allocations! Try reconfiguring with --disable-asm"
     fi
