@@ -83,8 +83,8 @@ for arch in ppc i386; do
   printf '#!/bin/sh\nexec %s "$@"\n' "$(cc_for $arch)" > "$BLD/legacy-cc"
   chmod +x "$BLD/legacy-cc"
   case $arch in
-  ppc)  min=10.3; XHOST=powerpc-apple-darwin; FARCH="--arch=ppc --cpu=g3 --enable-altivec --enable-runtime-cpudetect" ;;
-  i386) min=10.4; XHOST=i686-apple-darwin; FARCH="--arch=x86_32 --cpu=pentium-m --disable-inline-asm" ;;
+  ppc)  min=10.3; XHOST=powerpc-apple-darwin; XEXTRA=--disable-asm; FARCH="--arch=ppc --cpu=g3 --enable-altivec --enable-runtime-cpudetect" ;;
+  i386) min=10.4; XHOST=i686-apple-darwin; XEXTRA=; FARCH="--arch=x86_32 --cpu=pentium-m --disable-inline-asm" ;;
   esac
   # the Mobiclip x264 fork, static, with its own assembly where this CPU has some
   X=$B/x264-$arch
@@ -93,7 +93,7 @@ for arch in ppc i386; do
   (cd "$B/x264-src" && tar cf - --exclude=.git .) | (cd "$X" && tar xf -)
   (cd "$X" && env CC="$BLD/legacy-cc" AR=$T-ar RANLIB=$T-ranlib STRIP=$T-strip ./configure --host=$XHOST \
       --prefix="$BLD/x264-prefix" --enable-static --disable-cli --disable-opencl --disable-lavf --disable-swscale \
-      --disable-ffms --disable-gpac --disable-lsmash --bit-depth=8 --chroma-format=420 \
+      --disable-ffms --disable-gpac --disable-lsmash --bit-depth=8 --chroma-format=420 $XEXTRA \
       --extra-cflags=-mmacosx-version-min=$min --extra-ldflags=-mmacosx-version-min=$min 2>&1 | tail -40 &&
     test -f config.mak &&
     make -j"$JOBS" > make.log 2>&1 && make install-lib-static > install.log 2>&1) ||
