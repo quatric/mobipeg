@@ -90,7 +90,7 @@ static int rawvideo_read_header(AVFormatContext *ctx)
         if (ret < 0)
             return ret;
 
-        size_t linesize[4] = {0};
+        ptrdiff_t linesize[4] = {0};
         for (int i = 0; i < n; i++) {
             if (s->linesize[i] < s->raw_bytes[i]) {
                 av_log(ctx, AV_LOG_ERROR, "Invalid stride %u of plane %d, "
