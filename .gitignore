@@ -79,3 +79,4 @@ fastvideo/obj/
 /libswscale/aarch64/ops_static
 web/build/
 web/dist/
+build/
