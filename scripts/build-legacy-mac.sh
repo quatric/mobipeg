@@ -115,7 +115,7 @@ for arch in ppc i386; do
       --extra-ldflags="-mmacosx-version-min=$min -L$BLD/x264-prefix/lib -Wl,-dead_strip_dylibs" \
       --extra-libs="$LIBS" > configure.log 2>&1 ||
       { tail -40 configure.log; tail -60 ffbuild/config.log; exit 1; }
-    make -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 || { tail -40 make.log; exit 1; })
+    make -k -j"$JOBS" ffmpeg ffprobe > make.log 2>&1 || { tail -40 make.log; exit 1; })
 done
 
 for p in ffmpeg ffprobe; do
