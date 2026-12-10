@@ -94,9 +94,10 @@ for arch in ppc i386; do
   (cd "$X" && env CC="$BLD/legacy-cc" AR=$T-ar RANLIB=$T-ranlib STRIP=$T-strip ./configure --host=i686-apple-darwin \
       --prefix="$BLD/x264-prefix" --enable-static --disable-cli --disable-opencl --disable-lavf --disable-swscale \
       --disable-ffms --disable-gpac --disable-lsmash --bit-depth=8 --chroma-format=420 \
-      --extra-cflags=-mmacosx-version-min=$min --extra-ldflags=-mmacosx-version-min=$min > configure.log 2>&1 &&
+      --extra-cflags=-mmacosx-version-min=$min --extra-ldflags=-mmacosx-version-min=$min 2>&1 | tail -40 &&
+    test -f config.mak &&
     make -j"$JOBS" > make.log 2>&1 && make install-lib-static > install.log 2>&1) ||
-    { tail -30 "$X/configure.log" "$X/config.log" "$X/make.log" 2>/dev/null; exit 1; }
+    { ls -la "$X" | head -20; tail -40 "$X/config.log" "$X/make.log" 2>&1; exit 1; }
   LIBS=$(libs_for $arch)
   echo "== $arch: ffmpeg"
   (cd "$BLD" && export PKG_CONFIG_PATH=$BLD/x264-prefix/lib/pkgconfig PKG_CONFIG_LIBDIR=$BLD/x264-prefix/lib/pkgconfig &&
