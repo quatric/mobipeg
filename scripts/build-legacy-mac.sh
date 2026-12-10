@@ -83,21 +83,21 @@ for arch in ppc i386; do
   printf '#!/bin/sh\nexec %s "$@"\n' "$(cc_for $arch)" > "$BLD/legacy-cc"
   chmod +x "$BLD/legacy-cc"
   case $arch in
-  ppc)  min=10.3; FARCH="--arch=ppc --cpu=g3 --enable-altivec --enable-runtime-cpudetect" ;;
-  i386) min=10.4; FARCH="--arch=x86_32 --cpu=pentium-m --disable-inline-asm" ;;
+  ppc)  min=10.3; XHOST=powerpc-apple-darwin; FARCH="--arch=ppc --cpu=g3 --enable-altivec --enable-runtime-cpudetect" ;;
+  i386) min=10.4; XHOST=i686-apple-darwin; FARCH="--arch=x86_32 --cpu=pentium-m --disable-inline-asm" ;;
   esac
   # the Mobiclip x264 fork, static, with its own assembly where this CPU has some
   X=$B/x264-$arch
   if [ ! -d "$B/x264-src" ]; then git clone -q --depth 1 https://github.com/quatric/x264.git "$B/x264-src"; fi
   rm -rf "$X" "$BLD/x264-prefix"; mkdir -p "$X"
   (cd "$B/x264-src" && tar cf - --exclude=.git .) | (cd "$X" && tar xf -)
-  (cd "$X" && env CC="$BLD/legacy-cc" AR=$T-ar RANLIB=$T-ranlib STRIP=$T-strip ./configure --host=i686-apple-darwin \
+  (cd "$X" && env CC="$BLD/legacy-cc" AR=$T-ar RANLIB=$T-ranlib STRIP=$T-strip ./configure --host=$XHOST \
       --prefix="$BLD/x264-prefix" --enable-static --disable-cli --disable-opencl --disable-lavf --disable-swscale \
       --disable-ffms --disable-gpac --disable-lsmash --bit-depth=8 --chroma-format=420 \
       --extra-cflags=-mmacosx-version-min=$min --extra-ldflags=-mmacosx-version-min=$min 2>&1 | tail -40 &&
     test -f config.mak &&
     make -j"$JOBS" > make.log 2>&1 && make install-lib-static > install.log 2>&1) ||
-    { ls -la "$X" | head -20; tail -40 "$X/config.log" "$X/make.log" 2>&1; exit 1; }
+    { ls -la "$X" | head -20; cat "$X/config.log" 2>&1 | tail -n 40; tail -n 40 "$X/make.log" 2>&1; exit 1; }
   LIBS=$(libs_for $arch)
   echo "== $arch: ffmpeg"
   (cd "$BLD" && export PKG_CONFIG_PATH=$BLD/x264-prefix/lib/pkgconfig PKG_CONFIG_LIBDIR=$BLD/x264-prefix/lib/pkgconfig &&
