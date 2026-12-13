@@ -312,14 +312,21 @@ static int gbavx_write_trailer(AVFormatContext *s)
             ret = AVERROR_INVALIDDATA;
             goto end;
         }
-        seg_frames[i] = AV_RL32(d + 12);
+        uint32_t sf = AV_RL32(d + 12);
+        uint32_t nb = AV_RL32(d + 8);
+        if (sf == 0 || sf > INT_MAX ||
+            (int64_t)nb > (int64_t)(c->vq[i]->size - GBA_VX_PACKET_HEADER_SIZE) * 8) {
+            ret = AVERROR_INVALIDDATA;
+            goto end;
+        }
+        seg_frames[i] = (int)sf;
         if (i + 1 < c->nvq && seg_frames[i] % 7) {
             av_log(s, AV_LOG_ERROR, "segment %d is %d frames; all but the last "
                    "must be a multiple of 7 (-segment 196)\n", i, seg_frames[i]);
             ret = AVERROR(EINVAL);
             goto end;
         }
-        total_bits += AV_RL32(d + 8);
+        total_bits += nb;
         frames     += seg_frames[i];
     }
     if (frames % 7) {

@@ -142,7 +142,7 @@ static int mods_read_header(AVFormatContext *s)
             m->embedded_audio = 1;
         /* FastAudio with an even channel count > 2 is a multi-language file
          * (N stereo tracks side by side), split into N streams below. */
-        if (m->embedded_audio && ach > 2 && !(acodec == 2 && !(ach & 1))) {
+        if (m->embedded_audio && ((ach > 2 && !(acodec == 2 && !(ach & 1))) || ach > 32)) {
             av_log(s, AV_LOG_ERROR, "MODS: unsupported channel count %d\n", ach);
             return AVERROR_INVALIDDATA;
         }
@@ -532,7 +532,10 @@ static int mods_read_packet(AVFormatContext *s, AVPacket *pkt)
      * packet on subsequent calls) and shrink the video packet. */
     if (m->embedded_audio && m->has_audio && size >= 4) {
         int audio_blocks = (int)(flags & 0x3FFF);
-        int audio_size  = audio_blocks * m->audio_block;
+        int64_t audio_size64 = (int64_t)audio_blocks * m->audio_block;
+        if (audio_size64 > INT_MAX)
+            return AVERROR_INVALIDDATA;
+        int audio_size  = (int)audio_size64;
         int audio_start = (int)size - audio_size;
 
         if (m->audio_codec_id == AV_CODEC_ID_ADPCM_IMA_NDS ||

@@ -1802,8 +1802,9 @@ static void stream_seek(VideoState *is, int64_t pos, int64_t rel, int by_bytes)
 static void seek_to_fraction(VideoState *is, double frac)
 {
     if (is->seek_by_bytes || is->ic->duration <= 0) {
-        uint64_t size = avio_size(is->ic->pb);
-        stream_seek(is, size * frac, 0, 1);
+        int64_t size = avio_size(is->ic->pb);
+        if (size > 0)
+            stream_seek(is, (int64_t)(size * frac), 0, 1);
     } else {
         int64_t ts = frac * is->ic->duration;
         if (is->ic->start_time != AV_NOPTS_VALUE)

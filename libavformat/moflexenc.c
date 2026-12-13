@@ -468,7 +468,7 @@ static int emit_frame(AVFormatContext *s, int si, const uint8_t *data, int size,
         int hdr1 = ep_header_bytes(si, final_ef);
         int hdr0 = ep_header_bytes(si, 0);
 
-        if (hdr1 + remaining <= avail) {
+        if (hdr1 + remaining <= avail && remaining <= 8192) {
             /* Whole rest of the frame fits in this block. */
             write_ep(m->dyn, si, data + off, remaining, final_ef,
                      frametype, pts - m->cur_sync_ts);
@@ -479,7 +479,7 @@ static int emit_frame(AVFormatContext *s, int si, const uint8_t *data, int size,
             /* Otherwise the block stays open for subsequent frames. */
         } else if (avail > hdr0) {
             /* Split: write with endframe=0. */
-            int payload = (int)(avail - hdr0);
+            int payload = (int)FFMIN(avail - hdr0, 8192);
             int exactly_filled = (payload < remaining);
             if (!exactly_filled)
                 payload = remaining - 1;
@@ -742,8 +742,12 @@ static int moflex_write_packet(AVFormatContext *s, AVPacket *pkt)
     if (st->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) {
         for (int k = 0; k < m->nb_tr_subs; k++) {
             if (m->tr_subs[k].stream_index == pkt->stream_index && m->tr_subs[k].dyn && pkt->size > 0) {
-                int64_t start_ms = av_rescale_q(pkt->pts, st->time_base, (AVRational){1, 1000});
+                int64_t start_ms = pkt->pts != AV_NOPTS_VALUE
+                                   ? av_rescale_q(pkt->pts, st->time_base, (AVRational){1, 1000})
+                                   : 0;
                 int64_t end_ms   = start_ms + (pkt->duration > 0 ? av_rescale_q(pkt->duration, st->time_base, (AVRational){1, 1000}) : 3000);
+                if (start_ms < 0) start_ms = 0;
+                if (end_ms < start_ms) end_ms = start_ms;
                 if (m->tr_subs[k].ass) {
                     /* packet: ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text */
                     const char *p = memchr(pkt->data, ',', pkt->size), *layer_end;

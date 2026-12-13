@@ -162,7 +162,7 @@ static int fvfh_write_record(AVFormatContext *s)
                                        AV_ROUND_DOWN) - c->audio_blocks;
     int blocks = FFMIN(FFMAX(due, 0), c->audio_size / FVFH_AUDIO_BLOCK);
     const int audio_size = blocks * FVFH_AUDIO_BLOCK;
-    const int64_t data_size = 4 + video_size + 4 + audio_size;
+    const int64_t data_size = 4LL + video_size + 4 + audio_size;
     int64_t pos = avio_tell(s->pb);
 
     if (video_size <= 0 || data_size > INT32_MAX || c->frame_count == UINT32_MAX)
@@ -176,10 +176,12 @@ static int fvfh_write_record(AVFormatContext *s)
     avio_wl32(s->pb, video_size);
     avio_write(s->pb, c->video->data, video_size);
     avio_wl32(s->pb, audio_size);
-    avio_write(s->pb, c->audio, audio_size);
+    if (audio_size > 0)
+        avio_write(s->pb, c->audio, audio_size);
 
     c->audio_size -= audio_size;
-    memmove(c->audio, c->audio + audio_size, c->audio_size);
+    if (c->audio && c->audio_size > 0)
+        memmove(c->audio, c->audio + audio_size, c->audio_size);
     c->audio_blocks += blocks;
     c->largest = FFMAX(c->largest, data_size);
     c->last_header = pos;
