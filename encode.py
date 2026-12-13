@@ -1213,7 +1213,7 @@ def main():
         "fmt",
         nargs="?",
         default="mo",
-        help="Format (mo, moflex, moflex3d, mods, vx, ty, gba_ads, gba_hydrogen, wii_photo, wii_photo_m4a, nintendo_channel, topos, topos3d, topos_mpeg2, topos3d_mpeg2, mivf, bink, bink2, 3ds_camera, 3ds_camera3d, 3ds_sound, thp, rvid, agv, gba_agv, dpg, hvqm4, fastvideo, factor5, flipnote, flipnote3d) — use 'decode' to decode any supported file including .gba/.mmstr/.3gp/.m4a/.rvid/.h4m/.vid/.ty, 'play' to play one back without writing a file, 'inspect' to run a read-only MOFLEX preflight check on a .moflex, or 'cia' to package an already-encoded .moflex into a 3DS video CIA (see --cia-* flags)",
+        help="Format (mo, moflex, moflex3d, mods, vx, ty, gba_ads, gba_hydrogen, wii_photo, wii_photo_m4a, nintendo_channel, topos, topos3d, topos_mpeg2, topos3d_mpeg2, mivf, bink, bink2, 3ds_camera, 3ds_camera3d, 3ds_sound, thp, rvid, agv, gba_agv, dpg, hvqm4, fastvideo, fvds, factor5, flipnote, flipnote3d) — use 'decode' to decode any supported file including .gba/.mmstr/.3gp/.m4a/.rvid/.h4m/.vid/.ty, 'play' to play one back without writing a file, 'inspect' to run a read-only MOFLEX preflight check on a .moflex, or 'cia' to package an already-encoded .moflex into a 3DS video CIA (see --cia-* flags)",
     )
     parser.add_argument(
         "audio",
@@ -1868,6 +1868,11 @@ def main():
         # predicted frames, and its own ADPCM (adpcm_ima_fvds) muxed directly
         # rather than through the mobiclip -mo_audio path, so moaud stays 0.
         mode, dmx, scale, moaud, cvc = "vid", "fv", "256:192", 0, "fastvideo"
+    elif fmt == "fvds":
+        # Metroid Prime Hunters: First Hunt demo movies (.fv): BGR555 8x8
+        # block video and mono FastAudio. ".fv" also names the FastVideoDS
+        # muxer, so -f is forced.
+        mode, dmx, scale, moaud, cvc = "vid", "fvfh", "256:192", 0, "fvfh"
     elif fmt == "flipnote":
         # Nintendo DSi Flipnote Studio (.ppm): 1-bit 256x192 frames, optional
         # 8192 Hz mono BGM. The muxer signs the file with RSA so the DSi
@@ -1890,7 +1895,7 @@ def main():
     else:
         print(
             f"unknown format '{fmt}' "
-            f"(play|decode|mo|moflex|moflex3d|mods|vx|ty|gba_ads|gba_hydrogen|wii_photo|wii_photo_m4a|nintendo_channel|topos|topos3d|topos_mpeg2|topos3d_mpeg2|mivf|bink|bink2|3ds_camera|3ds_camera3d|3ds_sound|thp|rvid|agv|gba_agv|dpg|hvqm4|fastvideo|factor5|flipnote|flipnote3d|"
+            f"(play|decode|mo|moflex|moflex3d|mods|vx|ty|gba_ads|gba_hydrogen|wii_photo|wii_photo_m4a|nintendo_channel|topos|topos3d|topos_mpeg2|topos3d_mpeg2|mivf|bink|bink2|3ds_camera|3ds_camera3d|3ds_sound|thp|rvid|agv|gba_agv|dpg|hvqm4|fastvideo|fvds|factor5|flipnote|flipnote3d|"
             f"{'|'.join(AUDIO_FORMATS)})"
         )
         sys.exit(2)
@@ -2627,6 +2632,7 @@ def main():
     out_ext = {
         "hvqm4": "h4m",
         "fastvideo": "fv",
+        "fvds": "fv",
         "gba_agv": "gba",
         "gba_ads": "mmstr",
         "gba_hydrogen": "mmstr",
@@ -2922,6 +2928,13 @@ def main():
             # FastVideoDSPlayer plays stereo at the DS mixer's 47605 Hz and
             # nothing else, whatever the header says.
             enc_opts.extend(["-c:a", "adpcm_ima_fvds", "-ar", "47605", "-ac", "2"])
+    elif fmt == "fvds":
+        enc_opts.extend(["-f", "fvfh"])
+        if audio == "none":
+            enc_opts.append("-an")
+        else:
+            # the First Hunt player runs mono FastAudio at 32768 Hz
+            enc_opts.extend(["-c:a", "fastaudio", "-ar", "32768", "-ac", "1"])
     elif fmt in ("factor5", "f5vid"):
         # GameCube Factor 5 DivX: MPEG-4 ASP video + DSP-ADPCM audio. The
         # f5vid muxer re-codes each VOP into Factor 5's entropy layout, which

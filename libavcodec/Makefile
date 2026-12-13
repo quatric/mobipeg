@@ -562,6 +562,7 @@ OBJS-$(CONFIG_MOBICLIP_DECODER)        += mobiclip.o
 OBJS-$(CONFIG_FASTVIDEO_DECODER)       += fastvideo.o
 OBJS-$(CONFIG_FASTVIDEO_ENCODER)       += fastvideo.o
 OBJS-$(CONFIG_FVFH_DECODER)            += fvfh.o
+OBJS-$(CONFIG_FVFH_ENCODER)            += fvfhenc.o
 OBJS-$(CONFIG_EMFLASH_DECODER)         += emflashdec.o emflash.o
 OBJS-$(CONFIG_M2Y1_DECODER)            += m2y1dec.o
 OBJS-$(CONFIG_M2Y1_ENCODER)            += m2y1enc.o

@@ -209,6 +209,7 @@ extern const FFCodec ff_mobiclip_decoder;
 extern const FFCodec ff_fastvideo_decoder;
 extern const FFCodec ff_fastvideo_encoder;
 extern const FFCodec ff_fvfh_decoder;
+extern const FFCodec ff_fvfh_encoder;
 extern const FFCodec ff_emflash_decoder;
 extern const FFCodec ff_m2y1_encoder;
 extern const FFCodec ff_m2y1_decoder;
