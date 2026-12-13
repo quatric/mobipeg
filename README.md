@@ -35,7 +35,7 @@ your computer.
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
-| MOC2 / MOC3 | `.mo` | Nintendo Wii (early MobiClip) | - | ✅ (and Em-Flash movies) |
+| MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |

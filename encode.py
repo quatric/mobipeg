@@ -687,8 +687,9 @@ def topos_extra_audio(parsed, first_input):
 def resolve_output_stem(output, default_name, outdir):
     """Return the output path (without extension) to encode to.
 
-    -o/--output lets the caller pick an exact file instead of always landing
-    on the generated roundtrip_<fmt>_<audio> name inside --outdir; the
+    -o/--output lets the caller pick an exact file instead of landing on the
+    default name (the input's own name, see default_output_name) inside
+    --outdir; the
     extension is still supplied by the caller (it depends on the format, not
     on what the user typed), matching how -o already works for decode."""
     if output:
@@ -696,6 +697,13 @@ def resolve_output_stem(output, default_name, outdir):
         out_dir = os.path.dirname(output) or "."
         return os.path.join(out_dir, base)
     return os.path.join(outdir, default_name)
+
+
+def default_output_name(input_path):
+    """Default output base name: the input's own name minus its extension, so
+    clip.mp4 encodes to clip.mo (like $(basename "$f" .mp4).mo)."""
+    base = os.path.splitext(os.path.basename(input_path or ""))[0]
+    return base or "output"
 
 
 def detect_moflex_block_size(inp):
@@ -1579,7 +1587,7 @@ def main():
         "--output",
         dest="output",
         default="",
-        help="Output filename. Decode mode: default is the input's own name with a .mp4 extension; for a stereoscopic input the eye is appended, e.g. gs_op_eng_left.mp4. Encode mode: the extension is still chosen by the target format (this only picks the directory and base name), overriding the generated roundtrip_<fmt>_<audio> name; --outdir is ignored when this is set.",
+        help="Output filename. Decode mode: default is the input's own name with a .mp4 extension; for a stereoscopic input the eye is appended, e.g. gs_op_eng_left.mp4. Encode mode: the extension is still chosen by the target format (this only picks the directory and base name), overriding the default name (the input's own name, e.g. clip.mp4 -> clip.mo); --outdir is ignored when this is set.",
     )
     parser.add_argument(
         "--stereo",
@@ -2186,10 +2194,10 @@ def main():
         layout = layout_arg
         topos = fmt in TOPOS_FORMATS
         stem = resolve_output_stem(
-            parsed.output, f"roundtrip_{fmt if topos else 'moflex3d'}_{audio}", OUTDIR
+            parsed.output, default_output_name(input_file or "stupi.mp4"), OUTDIR
         )
         container = f"{stem}.{'mkv' if topos else 'moflex'}"
-        watch = f"{stem}.mp4"
+        watch = f"{container}.mp4"
 
         eyew, eyeh = scale.split(":")
         tail = f",{TOPOS_COLOR}" if topos else ""
@@ -2411,10 +2419,10 @@ def main():
         inp = preprocess_input(inp, OUTDIR)
         inp2 = preprocess_input(inp2, OUTDIR)
         stem = resolve_output_stem(
-            parsed.output, f"roundtrip_3ds_camera3d_{audio}", OUTDIR
+            parsed.output, default_output_name(input_file or "stupi.mp4"), OUTDIR
         )
         container = f"{stem}.avi"
-        watch = f"{stem}.mp4"
+        watch = f"{container}.mp4"
         print(f">> encoding 3DS Camera 3D  L={inp}  R={inp2}  ->  {container}")
 
         fc = "[0:v:0]scale=480:240,setsar=1[l];" "[1:v:0]scale=480:240,setsar=1[r]"
@@ -2498,9 +2506,11 @@ def main():
             print(f"   ({fmt} has no '{audio}' audio; using '{choice}')")
 
         out_ext = AUDIO_FORMAT_EXTENSIONS.get(fmt, fmt)
-        stem = resolve_output_stem(parsed.output, f"roundtrip_{fmt}_{choice}", OUTDIR)
+        stem = resolve_output_stem(
+            parsed.output, default_output_name(input_file), OUTDIR
+        )
         container = f"{stem}.{out_ext}"
-        watch = f"{stem}.wav"
+        watch = f"{container}.wav"
 
         enc_opts = ["-vn"] + list(codecs[choice])
         a_sel, af_chain = audio_plan(inp, parsed, choice)
@@ -2604,7 +2614,9 @@ def main():
                 cleaned.append(tok)
         mobi_rc[:] = cleaned + ["-b:v", mobi_bitrate]
 
-    stem = resolve_output_stem(parsed.output, f"roundtrip_{fmt}_{audio}", OUTDIR)
+    stem = resolve_output_stem(
+        parsed.output, default_output_name(input_file or "stupi.mp4"), OUTDIR
+    )
     # The hvqm4 muxer's registered extension is .h4m (the retail extension),
     # not .hvqm4, and the fastvideo muxer is named "fv" not "fastvideo" --
     # ffmpeg picks the muxer from the output filename, so the container name
@@ -2631,7 +2643,7 @@ def main():
         "super_moflex3d": "moflex",
     }.get(fmt, fmt)
     container = f"{stem}.{out_ext}"
-    watch = f"{stem}.mp4"
+    watch = f"{container}.mp4"
 
     enc_opts = []
     extra_inputs = []
