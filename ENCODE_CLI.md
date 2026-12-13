@@ -38,6 +38,7 @@ to `encode`.
 | `fastvideo` | 256x192 | FastVideoDS (`.fv`) |
 | `fvds` | 256x192 | Metroid Prime Hunters: First Hunt demo movie (`.fv`, muxer `-f fvfh`) |
 | `gba_vx` | the movie's own | one movie of a retail GBA Video (VX++) cartridge replaced; needs `--rom` and `--resource` |
+| `caimans22` | 240x104 | the movie of the Caimans 2.2 sample cartridge replaced; needs `--rom` |
 | `flipnote` | 256x192 | DSi Flipnote Studio (`.ppm`), 1-bit dithered, RSA-signed |
 | `flipnote3d` | 320x240 | 3DS Flipnote Studio 3D (`.kwz`), six colours on three layers, dithered; signed when a key is given |
 | `rvid` | 256x192 | RocketVideo (DS), native encoder |
@@ -75,7 +76,7 @@ Audio-only outputs (no `input2`, `--scale`/`--keyframes`/etc. don't apply):
 | `aga` | gbavideo `.aga` for the EZ-Flash GBA audio player: 16384 Hz 8-bit PCM, black cover |
 
 `decode` accepts any of the above, plus decode-only inputs the table in
-README lists as decode-only (the FVMV/Caimans GBA Video cartridge
+README lists as decode-only (the FVMV/CaimansPro GBA Video cartridge
 families, MOC2/MOC3 `.mo`, TiVo `.ty+`/MFS VideoClip
 resources) — nothing
 special to pass, just point it at the file.
@@ -104,6 +105,7 @@ special to pass, just point it at the file.
 | `fastvideo` | `adpcm`, `none` |
 | `fvds` | `adpcm` (mono FastAudio, 32768 Hz), `none` |
 | `gba_vx` | any but `none` (VX audio, 16384 Hz mono) |
+| `caimans22` | any but `none` (Caimans ADPCM, 10512 Hz mono) |
 | `flipnote` | `pcm` (8192 Hz mono), `none` |
 | `flipnote3d` | `pcm` (16364 Hz mono, stored as the note's ADPCM BGM), `none` |
 | `hvqm4`, `gba_ads`, `gba_hydrogen` | `none` (no audio support yet) |
@@ -323,6 +325,19 @@ The ffmpeg encoder (`gba_vx`) takes `-quantizer`, `-segment`, `-keyint`,
 `-me_range`, `-deadzone`, `-rd_scale`, `-rom` (the codebook; without it every
 coefficient uses the long escape code) and `-recon` (debugging: dump what the
 decoder will show). Nothing has been checked on a console or emulator.
+
+## Caimans 2.2 (`caimans22`)
+`encode.py caimans22 adpcm clip.mp4 --rom caimans_badboys2.gba` writes `clip.gba`: the
+cartridge with its movie replaced (the player and the two stream addresses are the
+cartridge's). The picture is 240x104 (letterboxed into the middle of the 240x160 screen,
+or `--scale`d) at 16 fps, the sound mono at 10512 Hz. The movie keeps its 2359 frames:
+a shorter clip is followed by empty records that hold its last picture and by silence,
+and a longer one is cut at 147 s. `--quantizer` is the starting `-lambda` (default 150:
+bigger is smaller and coarser); it rises by 60% until the clip fits the movie's room.
+The ffmpeg encoder (`caimans22`) takes `-lambda`, `-keyint`, `-max_record` (pictures are made
+cheaper until they fit, 8192 by default as the retail ones do), `-key_simple`, `-key_complex`
+and `-recon` (debugging: dump what the decoder will show). `tools/gba_video/mgba_vram_match.py`
+plays the result in mGBA and checks its screen against the decoder's frames.
 
 ## Environment variables
 

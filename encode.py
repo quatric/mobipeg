@@ -1371,6 +1371,129 @@ def encode_gba_vx(parsed, extra_args):
     report_outputs(out)
 
 
+# --- Caimans 2.2 GBA Video ----------------------------------------------------
+# Like VX++, the player is in the cartridge: the movie of the Caimans 2.2 sample
+# cartridge (--rom) is replaced, at the same two stream addresses.
+CAIMANS22_FPS = 16
+CAIMANS22_RATE = 10512
+
+
+def caimans22_frames(rom_path):
+    """Frames in the cartridge's movie, walked the way libavformat/caimans22.c does,
+    or 0 when it is not a Caimans 2.2 cartridge."""
+    import struct
+
+    with open(rom_path, "rb") as f:
+        rom = f.read()
+    if (len(rom) <= 0x707720 or rom[0xB2] != 0x96
+            or struct.unpack_from("<I", rom, 0x213C)[0] != 0x08707720
+            or struct.unpack_from("<I", rom, 0x2154)[0] != 0x08002710):
+        return 0
+    pos, frames = 0x2710, 0
+    while pos + 22 <= 0x707720 and rom[pos + 11] in (0x10, 0x11):
+        ln = int.from_bytes(rom[pos + 1:pos + 4], "big")
+        if ln < 22 or pos + ln > 0x707720:
+            return 0
+        frames += 1
+        pos += ln + 8
+    return frames if pos == 0x707720 else 0
+
+
+def encode_caimans22(parsed, extra_args):
+    """encode.py caimans22 [audio] input --rom CART"""
+    inp = parsed.input_file
+    if not inp or not os.path.isfile(inp):
+        print("error: caimans22 needs an input video: encode.py caimans22 adpcm INPUT --rom CART")
+        sys.exit(2)
+    if parsed.audio == "none":
+        print("error: Caimans movies always carry audio (use any audio argument but 'none')")
+        sys.exit(2)
+    rom = parsed.rom
+    if not rom or not os.path.isfile(rom):
+        print("error: --rom must name the Caimans 2.2 cartridge (the Bad Boys 2 trailer) whose movie is replaced")
+        sys.exit(2)
+    movie_frames = caimans22_frames(rom)
+    if not movie_frames:
+        print(f"error: {rom} is not a Caimans 2.2 cartridge")
+        sys.exit(2)
+
+    try:
+        duration = float(subprocess.run(
+            [FFPROBE, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", inp],
+            capture_output=True, text=True).stdout.split()[0])
+    except (IndexError, ValueError):
+        print(f"error: cannot read the duration of {inp}")
+        sys.exit(2)
+    frames = int(duration * CAIMANS22_FPS)
+    if frames > movie_frames:
+        print(f"note: the cartridge holds {movie_frames} frames ({movie_frames // CAIMANS22_FPS} s); "
+              f"keeping the first {movie_frames}")
+        frames = movie_frames
+    if frames < 1:
+        print("error: the clip is shorter than one frame")
+        sys.exit(2)
+    has_audio = bool(subprocess.run(
+        [FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+         "-of", "default=nw=1:nk=1", inp], capture_output=True, text=True).stdout.split())
+    samples = frames * (CAIMANS22_RATE // CAIMANS22_FPS)
+
+    if parsed.scale:
+        w, _, h = parsed.scale.lower().partition("x")
+        fit = f"scale={w}:{h}"
+    else:
+        fit = "scale=240:104:force_original_aspect_ratio=decrease"
+    # the picture is 240x104, in the middle of the 240x160 screen
+    vf = (f"fps={CAIMANS22_FPS},{fit},pad=240:104:(ow-iw)/2:(oh-ih)/2:black,"
+          f"pad=240:160:0:28:black")
+    stem = resolve_output_stem(parsed.output, default_output_name(inp), parsed.outdir)
+    out = stem + ".gba"
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+
+    lam = float(parsed.quantizer) if parsed.quantizer > 0 else 150.0
+    while True:
+        cmd = [FFENC, "-nostdin", "-y", "-loglevel", "error", "-i", inp]
+        if not has_audio:
+            cmd += ["-f", "lavfi", "-i", f"anullsrc=r={CAIMANS22_RATE}:cl=mono"]
+        cmd += ["-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0"]
+        cmd += ["-vf", vf, "-frames:v", str(frames), "-pix_fmt", "rgb24"]
+        cmd += ["-c:v", "caimans22", "-r", str(CAIMANS22_FPS), "-lambda", f"{lam:g}"]
+        cmd += [
+            "-af", f"aresample={CAIMANS22_RATE},apad=whole_len={samples},atrim=end_sample={samples}",
+            "-c:a", "caimans22_audio", "-ac", "1", "-ar", str(CAIMANS22_RATE),
+        ]
+        cmd += extra_args
+        cmd += ["-f", "caimans22", "-base_rom", rom, out]
+        print(f">> {frames} frames, lambda {lam:g}")
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        if p.returncode == 0:
+            break
+        if "only has room" in p.stderr and lam < 1e5:
+            lam *= 1.6
+            print(f"   too big for the movie's room, trying lambda {lam:g}")
+            continue
+        print(p.stderr.strip())
+        print("error: encoding failed")
+        sys.exit(1)
+    if p.stderr.strip():
+        print(p.stderr.strip())
+    if parsed.roundtrip:
+        watch = f"{out}.mp4"
+        cmd = [
+            FFENC, "-nostdin", "-y", "-loglevel", "error", "-i", out,
+            "-frames:v", str(frames), "-c:v", "mpeg4", "-q:v", "3",
+            "-t", f"{frames / CAIMANS22_FPS:.3f}", "-c:a", "aac", watch,
+        ]
+        if subprocess.run(cmd).returncode:
+            print("warning: the round-trip preview could not be written")
+        else:
+            print("\nround-trip complete:")
+            report_outputs(out, watch)
+            return
+    print("\nencode complete:")
+    report_outputs(out)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Encode video/audio for Nintendo formats."
@@ -1425,7 +1548,7 @@ def main():
         dest="quantizer",
         type=int,
         default=env_quant,
-        help="Constant quantizer / QP setting (e.g. 18-28 for MobiClip, 32 for VX, 1-31 for THP/TiVo MPEG-2 qscale). Default 0 = format default (32 for VX, 22 for MobiClip CQP, bitrate mode for TiVo, 2 for THP). Can also be set via QUANT or QP environment variables.",
+        help="Constant quantizer / QP setting (e.g. 18-28 for MobiClip, 32 for VX, 1-31 for THP/TiVo MPEG-2 qscale). Default 0 = format default (32 for VX, 22 for MobiClip CQP, bitrate mode for TiVo, 2 for THP). For caimans22 it is the starting lambda (default 150; higher is smaller and coarser, raised automatically until the clip fits). Can also be set via QUANT or QP environment variables.",
     )
     parser.add_argument(
         "--audio-rate",
@@ -1751,7 +1874,7 @@ def main():
     parser.add_argument(
         "--rom",
         default="",
-        help="gba_vx: the retail GBA Video cartridge (.gba) whose movie is replaced; its player is what plays the result",
+        help="gba_vx / caimans22: the retail GBA Video cartridge (.gba) whose movie is replaced; its player is what plays the result",
     )
     parser.add_argument(
         "--resource",
@@ -1853,6 +1976,9 @@ def main():
         return
     if fmt == "gba_vx":
         encode_gba_vx(parsed, extra_args)
+        return
+    if fmt == "caimans22":
+        encode_caimans22(parsed, extra_args)
         return
 
     if fmt == "inspect":

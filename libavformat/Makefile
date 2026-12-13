@@ -449,6 +449,7 @@ OBJS-$(CONFIG_AGV_MUXER)                 += agvenc.o
 OBJS-$(CONFIG_AGV_GBA_MUXER)             += agvenc.o
 OBJS-$(CONFIG_AGA_MUXER)                 += agvenc.o
 OBJS-$(CONFIG_CAIMANS22_DEMUXER)          += caimans22.o
+OBJS-$(CONFIG_CAIMANS22_MUXER)            += caimans22enc.o
 OBJS-$(CONFIG_CAIMANSPRO_DEMUXER)         += caimanspro.o
 OBJS-$(CONFIG_RVID_DEMUXER)              += rvid.o
 OBJS-$(CONFIG_FV_DEMUXER)                += fvdec.o
