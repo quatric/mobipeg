@@ -1729,6 +1729,13 @@ independent seek segment. The receive-frame decoder skips the packet's leading b
 `ue(v)` quantizer, emits the declared number of frames, consumes one marker between consecutive
 frames and verifies that the final bit position equals the packet prefix.
 
+The quantizer is read with `get_ue_golomb_long()`. The retail movies use 32..37, which are
+eleven-bit codes, and `get_ue_golomb_31()` only reads nine: it returned 31 for 32 and so decoded
+every such stream at the wrong step size (roughly 0.85x on residuals, a luma offset of 10..18
+and block-wise errors that drifted through inter frames), while still looking plausible.
+Found by comparing the player's RAM with this decoder; after the fix the decoder agrees with
+`tools/gba_video/vx_decode.py` and with the player bit for bit.
+
 The last video region is the sole exception: it has no following seek entry and
 is rounded up to the cartridge's `0x200`-byte alignment. The decoder accepts at
 most 4095 trailing bits there, and only when every one is zero.

@@ -232,7 +232,9 @@ Video is 7 fps and audio 16384 Hz mono, so the clip is cut to a multiple of 7 fr
 decoder and checks, bit for bit, that the picture is the encoder's own reconstruction.
 The encoder is plain next to the retail one (flat 8x8 intra blocks, whole-macroblock
 motion), so at the same size it needs a coarser quantizer; short clips in a roomy movie
-look best. Nothing has been run on a console or emulator (the Caimans 2.2 encoder below has been).
+look best. A cartridge patched this way has been played in mGBA: the retail player's own
+frame buffers in RAM were byte-identical to a reference decode of the new stream, and the
+screen followed it at about 7 fps. Nothing has been run on real hardware.
 Caimans 2.2 encoding (`encode.py caimans22 adpcm clip.mp4 --rom caimans_badboys2.gba`, the
 `caimans22` and `caimans22_audio` encoders and the `caimans22` muxer) works the same way: the
 player and both stream addresses are the cartridge's, so the movie of the publisher's Bad Boys 2

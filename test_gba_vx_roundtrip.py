@@ -145,9 +145,18 @@ class GbaVxRoundTrip(unittest.TestCase):
 
     def test_decoder_matches_the_encoders_reconstruction(self):
         """Bit exact: what the encoder thinks the decoder shows is what it shows."""
-        recon = self.path("recon.yuv")
-        out = self.path("exact.gba")
-        self.encode(out, "-quantizer", "20", "-segment", "14", "-recon", recon,
+        self.check_reconstruction("20")
+
+    def test_high_quantizer_matches_the_encoders_reconstruction(self):
+        """Quantizers from 31 up are eleven-bit exp-Golomb codes in the segment
+        header, which retail movies use (32..37); the decoder once truncated
+        them and so decoded every such stream at the wrong step size."""
+        self.check_reconstruction("36")
+
+    def check_reconstruction(self, quantizer):
+        recon = self.path("recon%s.yuv" % quantizer)
+        out = self.path("exact%s.gba" % quantizer)
+        self.encode(out, "-quantizer", quantizer, "-segment", "14", "-recon", recon,
                     audio_opts=["-intra_periods", "256"])
         dec = self.decode_rgb(out)
         yuv = read_file(recon)

@@ -141,7 +141,9 @@ static int load_segment(AVCodecContext *avctx, GBAVXContext *s)
     skip_bits(&s->gb, leading_bits);
 
     if (s->vxpp) {
-        int quantizer = get_ue_golomb_31(&s->gb);
+        /* Retail quantizers are 32..40 or so: eleven-bit codes, beyond what
+         * get_ue_golomb_31() can read (it silently truncates past nine bits). */
+        int quantizer = get_ue_golomb_long(&s->gb);
 
         if (ff_vx_calc_qtab(quantizer, s->qtab) < 0)
             goto invalid;
