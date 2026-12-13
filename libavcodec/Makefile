@@ -583,6 +583,7 @@ OBJS-$(CONFIG_VX_DECODER)     += vx.o
 OBJS-$(CONFIG_HVQM4_DECODER)           += hvqm4.o
 OBJS-$(CONFIG_HVQM4_ENCODER)            += hvqm4enc.o
 OBJS-$(CONFIG_VX_ENCODER)     += vx_enc.o
+OBJS-$(CONFIG_GBA_VX_ENCODER) += vx_enc.o
 OBJS-$(CONFIG_MOTIONPIXELS_DECODER)    += motionpixels.o
 OBJS-$(CONFIG_MOVTEXT_DECODER)         += movtextdec.o ass.o
 OBJS-$(CONFIG_MOVTEXT_ENCODER)         += movtextenc.o ass_split.o

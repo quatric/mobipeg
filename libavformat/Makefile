@@ -438,6 +438,7 @@ OBJS-$(CONFIG_GBAVIDEO_DEMUXER)          += gbavideo.o
 OBJS-$(CONFIG_MMSTR_MUXER)               += mmstrenc.o
 OBJS-$(CONFIG_GBAVIDEO_ROM_DEMUXER)      += gbavideo.o
 OBJS-$(CONFIG_GBAVX_DEMUXER)             += gbavx.o
+OBJS-$(CONFIG_GBA_VX_MUXER)              += gbavxenc.o
 OBJS-$(CONFIG_FVMV_DEMUXER)              += fvmv.o
 OBJS-$(CONFIG_AGV_DEMUXER)               += agvdec.o
 OBJS-$(CONFIG_AGV_MUXER)                 += agvenc.o

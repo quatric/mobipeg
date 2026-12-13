@@ -97,8 +97,9 @@ static int consume_tail_padding(GBAVXContext *s)
     int remaining = s->valid_bits - get_bits_count(&s->gb);
 
     /* The final video region is rounded up to the cartridge's 0x200-byte
-     * alignment. It has no following seek offset to identify the exact end. */
-    if (remaining <= 0 || remaining > 4095)
+     * alignment (under 4096 bits, plus the 16 bit word the stream ends in).
+     * It has no following seek offset to identify the exact end. */
+    if (remaining <= 0 || remaining > 4096 + 15)
         return AVERROR_INVALIDDATA;
     while (remaining) {
         int bits = FFMIN(remaining, 32);
