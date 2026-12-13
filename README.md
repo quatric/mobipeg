@@ -81,6 +81,10 @@ The audio codecs each Mobiclip container carries:
 | Vorbis | ➖ | ➖ | ✅ |
 | Codebook (SX) | ➖ | ✅ | ➖ |
 
+A multi-language `.mods` (the international DSi + Internet video carries five stereo
+languages as one ten-channel FastAudio stream) is exposed as one stereo audio stream per
+language, so `ffprobe` accepts it and `-map 0:a:N` picks a language.
+
 The DSP-ADPCM encoder derives its predictor coefficients over the whole
 stream, the same autocorrelation and Levinson refinement Nintendo's own
 DSPADPCM tool uses, so these land around 80 dB SDR. AST's ADPCM is AFC, a
