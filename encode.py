@@ -1205,6 +1205,172 @@ def hdr_plan(inp, parsed):
     return chain
 
 
+# --- GBA Video (VX++) --------------------------------------------------------
+# The player is in the retail cartridge, so this format replaces one movie of a
+# cartridge you supply (--rom, --resource) and writes the whole patched ROM.
+GBA_VX_FPS = 7
+GBA_VX_RATE = 16384
+GBA_VX_SEGMENT = 196  # frames per seek segment: a multiple of 7, ~28 s as retail
+
+
+def gba_vx_movies(rom_path):
+    """The VX++/VXGB movies of a GBA Video cartridge, numbered the way the
+    demuxer's -resource counts them (libavformat/gbavx.c)."""
+    import struct
+
+    with open(rom_path, "rb") as f:
+        rom = f.read()
+    movies, pos = [], 0
+    while True:
+        hits = [h for h in (rom.find(b"VX++", pos), rom.find(b"VXGB", pos)) if h >= 0]
+        if not hits:
+            break
+        off = min(hits)
+        if off % 4 or off + 0x38 > len(rom):
+            pos = off + 1 if off % 4 else off + 4
+            continue
+        (magic, frames, w, h, rate, quant, srate, audio, chapter, _, seek, nseek) = (
+            struct.unpack_from("<4s11I", rom, off)
+        )
+        ok = (
+            16 <= w <= 240 and not w % 16 and 16 <= h <= 240 and not h % 16
+            and 0 < frames < (1 << 20) and 4000 <= srate <= 48000
+            and 0 < nseek < (1 << 16) and audio > 0x38
+            and audio + 3124 <= chapter and seek > audio
+            and off + chapter <= len(rom)
+        )
+        if not ok:
+            pos = off + 4
+            continue
+        end = -(-(seek + 16 * nseek) // 0x200) * 0x200
+        movies.append(
+            dict(index=len(movies), offset=off, magic=magic.decode("ascii"),
+                 width=w, height=h, frames=frames, sample_rate=srate, room=end)
+        )
+        pos = off + chapter
+    return movies
+
+
+def encode_gba_vx(parsed, extra_args):
+    """encode.py gba_vx [audio] input --rom CART --resource N"""
+    inp = parsed.input_file
+    if not inp or not os.path.isfile(inp):
+        print("error: gba_vx needs an input video: encode.py gba_vx vx INPUT --rom CART --resource N")
+        sys.exit(2)
+    if parsed.audio == "none":
+        print("error: GBA Video movies always carry audio (use any audio argument but 'none')")
+        sys.exit(2)
+    rom = parsed.rom
+    if not rom or not os.path.isfile(rom):
+        print("error: --rom must name the retail GBA Video cartridge whose movie is replaced")
+        sys.exit(2)
+    movies = gba_vx_movies(rom)
+    if not movies:
+        print(f"error: no VX++ movie found in {rom}")
+        sys.exit(2)
+    if parsed.resource < 0 or parsed.resource >= len(movies):
+        print("error: --resource N picks the movie to replace:")
+        for m in movies:
+            print(
+                f"  {m['index']}: {m['magic']} {m['width']}x{m['height']}, {m['frames']} frames "
+                f"({m['frames'] / GBA_VX_FPS:.0f} s), room for {m['room'] / 1048576:.2f} MiB"
+            )
+        sys.exit(2)
+    mv = movies[parsed.resource]
+    if mv["magic"] != "VX++":
+        print(f"error: movie {mv['index']} is {mv['magic']}; only VX++ movies can be written")
+        sys.exit(2)
+    if mv["sample_rate"] != GBA_VX_RATE:
+        print(f"error: movie {mv['index']} plays audio at {mv['sample_rate']} Hz, not {GBA_VX_RATE}")
+        sys.exit(2)
+    w, h = mv["width"], mv["height"]
+
+    def probe(*entries, stream=None):
+        cmd = [FFPROBE, "-v", "error"]
+        if stream:
+            cmd += ["-select_streams", stream]
+        cmd += ["-show_entries", entries[0], "-of", "default=nw=1:nk=1", inp]
+        return subprocess.run(cmd, capture_output=True, text=True).stdout.split()
+
+    try:
+        duration = float(probe("format=duration")[0])
+    except (IndexError, ValueError):
+        print(f"error: cannot read the duration of {inp}")
+        sys.exit(2)
+    frames = int(duration * GBA_VX_FPS)
+    frames -= frames % 7  # audio and video seek together: 128 AFrames per 7 frames
+    if frames < 7:
+        print("error: the clip is shorter than 7 frames (1 s)")
+        sys.exit(2)
+    has_audio = bool(probe("stream=index", stream="a"))
+    samples = frames // 7 * GBA_VX_RATE
+    seg = GBA_VX_SEGMENT
+    periods = ",".join(str(i * seg // 7 * 128) for i in range(1, -(-frames // seg)))
+
+    if parsed.scale:
+        scale = parsed.scale.replace("x", ":")
+        vf = f"fps={GBA_VX_FPS},scale={scale}"
+    else:
+        vf = (
+            f"fps={GBA_VX_FPS},scale={w}:{h}:force_original_aspect_ratio=decrease,"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black"
+        )
+    stem = resolve_output_stem(
+        parsed.output, default_output_name(inp), parsed.outdir
+    )
+    out = stem + ".gba"
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+
+    quant = parsed.quantizer if parsed.quantizer > 0 else 28
+    while True:
+        cmd = [FFENC, "-nostdin", "-y", "-loglevel", "error", "-i", inp]
+        if not has_audio:
+            cmd += ["-f", "lavfi", "-i", f"anullsrc=r={GBA_VX_RATE}:cl=mono"]
+        cmd += ["-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0"]
+        cmd += ["-vf", vf, "-frames:v", str(frames), "-pix_fmt", "rgb24"]
+        cmd += ["-c:v", "gba_vx", "-r", str(GBA_VX_FPS), "-quantizer", str(quant)]
+        cmd += ["-segment", str(seg), "-rom", rom]
+        cmd += [
+            "-af", f"aresample={GBA_VX_RATE},apad=whole_len={samples},atrim=end_sample={samples}",
+            "-c:a", "vx_audio", "-ac", "1", "-ar", str(GBA_VX_RATE),
+        ]
+        if parsed.fast_audio:
+            cmd += ["-ltp", "0"]
+        if periods:
+            cmd += ["-intra_periods", periods]
+        cmd += extra_args
+        cmd += ["-f", "gba_vx", "-base_rom", rom, "-resource", str(mv["index"]), out]
+        print(f">> movie {mv['index']} ({w}x{h}): {frames} frames, quantizer {quant}")
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        if p.returncode == 0:
+            break
+        if "only has room" in p.stderr and quant < 100:
+            print(f"   too big for the movie's room, trying quantizer {quant + 3}")
+            quant += 3
+            continue
+        print(p.stderr.strip())
+        print("error: encoding failed" + (
+            "; shorten the clip (--ffmpeg-args \"-t 60\") or lower the picture detail"
+            if "only has room" in p.stderr else ""))
+        sys.exit(1)
+    if p.stderr.strip():
+        print(p.stderr.strip())
+    if parsed.roundtrip:
+        watch = f"{out}.mp4"
+        cmd = [
+            FFENC, "-nostdin", "-y", "-loglevel", "error", "-resource", str(mv["index"]),
+            "-i", out, "-c:v", "mpeg4", "-q:v", "3", "-c:a", "aac", watch,
+        ]
+        if subprocess.run(cmd).returncode:
+            print("warning: the round-trip preview could not be written")
+        else:
+            print("\nround-trip complete:")
+            report_outputs(out, watch)
+            return
+    print("\nencode complete:")
+    report_outputs(out)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Encode video/audio for Nintendo formats."
@@ -1583,6 +1749,17 @@ def main():
         "--outdir", default=DEFAULT_OUTDIR, help="Output directory for generated files"
     )
     parser.add_argument(
+        "--rom",
+        default="",
+        help="gba_vx: the retail GBA Video cartridge (.gba) whose movie is replaced; its player is what plays the result",
+    )
+    parser.add_argument(
+        "--resource",
+        type=int,
+        default=-1,
+        help="gba_vx: number of the movie in --rom to replace (run without it to list them)",
+    )
+    parser.add_argument(
         "-o",
         "--output",
         dest="output",
@@ -1673,6 +1850,9 @@ def main():
 
     if fmt == "cia":
         package_cia(parsed)
+        return
+    if fmt == "gba_vx":
+        encode_gba_vx(parsed, extra_args)
         return
 
     if fmt == "inspect":

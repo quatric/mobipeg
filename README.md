@@ -31,7 +31,7 @@ your computer.
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | - | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
-| GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | - | ✅ |
+| GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | ✅ (`encode.py gba_vx`: replaces one movie of a retail cartridge you supply) | ✅ |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
@@ -221,7 +221,19 @@ checks that two-colour-per-4x4 content decodes bit for bit. The frame-header
 distances are written as byte distances between headers, unchecked against a file
 the retail player accepts. `.fv` also names the FastVideoDS muxer, so the muxer
 must be asked for with `-f fvfh`.
-Decode-only inputs (the FVMV, Caimans, and VX++ GBA Video cartridge families,
+GBA Video (VX++) encoding (`encode.py gba_vx vx clip.mp4 --rom cart.gba --resource N`, the
+`gba_vx` encoder and muxer) cannot make a cartridge from nothing: the player is the retail
+ROM's, which finds its movies by address. It rewrites one movie of a cartridge you own
+in place (same address and picture size, header, seek and chapter tables rebuilt, the rest
+of the ROM untouched), so the clip has to fit that movie's room: `encode.py` raises the
+quantizer until it does, and lists the movies and their room when `--resource` is left out.
+Video is 7 fps and audio 16384 Hz mono, so the clip is cut to a multiple of 7 frames.
+`test_gba_vx_roundtrip.py` decodes the patched cartridge back through the demuxer and
+decoder and checks, bit for bit, that the picture is the encoder's own reconstruction.
+The encoder is plain next to the retail one (flat 8x8 intra blocks, whole-macroblock
+motion), so at the same size it needs a coarser quantizer; short clips in a roomy movie
+look best. Nothing has been run on a console or emulator.
+Decode-only inputs (the FVMV, Caimans, and the VX++ read-back above,
 MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
 `encode.py decode <file>`. Series-3 TiVo

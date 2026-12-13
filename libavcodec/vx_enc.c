@@ -46,10 +46,14 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "libavutil/common.h"
 #include "libavutil/mem.h"
+#include "libavutil/file.h"
+#include "libavutil/file_open.h"
+#include "libavutil/intreadwrite.h"
 #include "libavutil/opt.h"
 
 #include "avcodec.h"
@@ -58,6 +62,8 @@
 #include "put_bits.h"
 #include "put_golomb.h"
 
+#include "gba_vx.h"
+#include "mathops.h"
 #include "vx_cavlc_vlc.h"
 
 static const uint8_t coeff_token_table_index[17] = {
@@ -91,6 +97,29 @@ static const double dct_gradient[4][4] = {
 };
 
 static const int cavlc_suffix_limit[7] = { 0, 3, 6, 12, 24, 48, 0x8000 };
+
+/* The GBA Video (VX++) flavour: the same block grammar and transform with its
+ * own mode numbers, zigzag order, residual coding and segment framing. These
+ * tables are the decoder's (vx.c). */
+static const uint8_t vxgb_zigzag_scan[16] = {
+    0, 4, 1, 2, 5, 8, 12, 9, 6, 3, 7, 10, 13, 14, 11, 15,
+};
+static const uint8_t vxgb_mode_map[24] = {
+     1,  2,  0,  4,  7,  3, 11, 15,  9,  5, 14,  6,
+    12, 13,  8, 16, 23, 10, 22, 19, 20, 17, 21, 18,
+};
+static const uint8_t vxpp_residu_mask_tab[64] = {
+    0x00, 0x0F, 0x1F, 0x08, 0x02, 0x01, 0x04, 0x3F,
+    0x0A, 0x05, 0x0E, 0x0B, 0x03, 0x0C, 0x10, 0x0D,
+    0x07, 0x2F, 0x06, 0x09, 0x20, 0x1B, 0x1E, 0x17,
+    0x1A, 0x1D, 0x15, 0x11, 0x13, 0x12, 0x18, 0x14,
+    0x1C, 0x37, 0x3B, 0x3E, 0x19, 0x2B, 0x21, 0x27,
+    0x16, 0x2A, 0x2E, 0x25, 0x22, 0x3D, 0x2D, 0x28,
+    0x24, 0x35, 0x23, 0x3A, 0x33, 0x2C, 0x29, 0x30,
+    0x26, 0x31, 0x3C, 0x32, 0x39, 0x36, 0x34, 0x38,
+};
+/* where the cartridge keeps the coefficient codebook (see libavformat/gbavx.c) */
+#define VXPP_CODEBOOK_OFFSET 0x9ae4
 
 /* macroblock modes we emit (subset of the 24 the decoder understands) */
 enum {
@@ -158,7 +187,44 @@ typedef struct VXEncContext {
     int64_t  frame_index;
 
     PutBitContext pb;
+    /* VX++ (GBA Video) flavour */
+    int vxpp;
+    const uint8_t *zz;           /* zigzag scan in use */
+    int segment;                 /* option: frames per seek segment, 0 = one */
+    char *rom;                   /* option: cartridge holding the codebook */
+    uint8_t mode_inv[24];        /* decode_mb case -> coded mode number */
+    uint8_t mask_inv[64];        /* residual mask -> coded index */
+    uint16_t coef_code[2][16][32];  /* [last][run][level] -> code, no sign */
+    uint8_t  coef_len[2][16][32];
+    uint8_t *frame_buf;          /* one frame's bits */
+    int      frame_buf_size;
+    int      frame_bits;         /* bits of the frame just encoded */
+    uint8_t *seg;                /* bits of the segment being built */
+    int64_t  seg_cap, seg_bits;
+    int      seg_frames;
+    int64_t  seg_pts;
+    char    *recon;              /* option: dump each reconstruction here */
+    double   deadzone;           /* option: rounding offset of the VX++ quantizer */
+    double   lambda_scale;       /* option: scales the RD multiplier, 0 = as is */
+    FILE    *recon_fp;
 } VXEncContext;
+
+/* coded mode number for a decode_mb case */
+static inline void put_mode(VXEncContext *s, int mode)
+{
+    set_ue_golomb(&s->pb, s->vxpp ? s->mode_inv[mode] : mode);
+}
+
+/* What the GBA decoder stores in its vector context: the arithmetic sum
+ * x + (y << 8) read back as two bytes (vx.c gba_mv_context). */
+static inline MV gba_mv_context(MV v)
+{
+    uint16_t packed = (uint16_t)v.x + ((uint16_t)v.y << 8);
+    MV out = { sign_extend(packed, 8), sign_extend(packed >> 8, 8) };
+    if (out.x < 0)
+        out.y++;
+    return out;
+}
 
 /* ---- plane access (plane 0 = Y full res, 1/2 = U/V half res) ---- */
 
@@ -281,7 +347,16 @@ static int encode_dct(VXEncContext *s, int x, int y, int plane, int level[16])
     }
 
     for (int i = 0; i < 16; i++) {
-        level[i] = (int)lrint(avg[zigzag_scan[i]]);
+        if (s->vxpp) {
+            /* round toward zero past a dead zone: far fewer +-1 tokens for a
+             * small loss, the usual trade at the rates a cartridge allows */
+            const double v = avg[s->zz[i]];
+            level[i] = av_clip((int)(v < 0 ? -floor(-v + s->deadzone)
+                                           :  floor( v + s->deadzone)),
+                               -2047, 2047);
+        } else {
+            level[i] = (int)lrint(avg[s->zz[i]]);
+        }
         if (level[i]) any = 1;
     }
     return any;
@@ -296,7 +371,7 @@ static void idct_add(VXEncContext *s, int x, int y, int plane, const int *lvl)
     int dct[16];
 
     for (int i = 0; i < 16; i++)
-        dct[zigzag_scan[i]] = lvl[i] * s->qtab[(zigzag_scan[i] & 1) + ((zigzag_scan[i] >> 2) & 1)];
+        dct[s->zz[i]] = lvl[i] * s->qtab[(s->zz[i] & 1) + ((s->zz[i] >> 2) & 1)];
 
     dct[0] += 1 << 5;
 
@@ -454,8 +529,41 @@ static int residu_block_levels(VXEncContext *s, int x, int y, ResiduLevels *l)
     mu = encode_dct(s, x, y, 1, l->lu);
     mv = encode_dct(s, x, y, 2, l->lv);
 
-    l->mask = m0 * 1 + m1 * 2 + m2 * 4 + m3 * 8 + ((mu || mv) ? 16 : 0);
+    l->mask = m0 * 1 + m1 * 2 + m2 * 4 + m3 * 8 +
+              (s->vxpp ? (mu ? 16 : 0) + (mv ? 32 : 0) : ((mu || mv) ? 16 : 0));
     return l->mask != 0;
+}
+
+/* One coefficient of a VX++ block: the cartridge's own code when the codebook
+ * is at hand and the token is in its direct range, else the escape (9 bit
+ * prefix, last, 6 bit run, 12 bit level), which can carry any token. */
+static void put_vxpp_token(VXEncContext *s, int last, int run, int level)
+{
+    const int v = FFABS(level);
+    if (v < 32 && run < 16 && s->coef_len[last][run][v]) {
+        put_bits(&s->pb, s->coef_len[last][run][v], s->coef_code[last][run][v]);
+        put_bits(&s->pb, 1, level < 0);
+    } else {
+        put_bits(&s->pb, 9, 0x0F);
+        put_bits(&s->pb, 1, last);
+        put_bits(&s->pb, 6, run);
+        put_bits(&s->pb, 12, av_clip(level, -2047, 2047) & 0xFFF);
+    }
+}
+
+static void put_vxpp_block(VXEncContext *s, const int level[16])
+{
+    int last = 15, run = 0;
+    while (last > 0 && !level[last])
+        last--;
+    for (int i = 0; i <= last; i++) {
+        if (!level[i]) {
+            run++;
+            continue;
+        }
+        put_vxpp_token(s, i == last, run, level[i]);
+        run = 0;
+    }
 }
 
 /* Reconstruct and write a block from its levels. */
@@ -472,6 +580,14 @@ static void encode_residu_levels(VXEncContext *s, int x, int y, const ResiduLeve
     idct_add(s, x, y, 1, lu);
     idct_add(s, x, y, 2, lv);
 
+    if (s->vxpp) {
+        const int *blocks[6] = { ly[0], ly[1], ly[2], ly[3], lu, lv };
+        set_ue_golomb(&s->pb, s->mask_inv[mask]);
+        for (int n = 0; n < 6; n++)
+            if (mask & (1 << n))
+                put_vxpp_block(s, blocks[n]);
+        return;
+    }
     set_ue_golomb(&s->pb, residu_mask_index(mask));
 
     if (mask & 1) {
@@ -534,7 +650,7 @@ static void encode_mb_intra(VXEncContext *s, MBlock b)
     ResiduLevels levels;
 
     if (b.w > b.h) {                     /* v-split */
-        set_ue_golomb(&s->pb, MODE_VSPLIT_NORES);
+        put_mode(s, MODE_VSPLIT_NORES);
         encode_mb_intra(s, half_left(b));
         encode_mb_intra(s, half_right(b));
         if (b.w == 8 && b.h >= 8)
@@ -542,7 +658,7 @@ static void encode_mb_intra(VXEncContext *s, MBlock b)
         return;
     }
     if (b.h > 8) {                       /* h-split */
-        set_ue_golomb(&s->pb, MODE_HSPLIT_NORES);
+        put_mode(s, MODE_HSPLIT_NORES);
         encode_mb_intra(s, half_up(b));
         encode_mb_intra(s, half_down(b));
         if (b.w >= 8 && b.h == 8)
@@ -556,12 +672,12 @@ static void encode_mb_intra(VXEncContext *s, MBlock b)
     predict_dc(s, b, 2);
 
     if (residu_block_levels(s, b.x, b.y, &levels)) {
-        set_ue_golomb(&s->pb, MODE_NOTILE_RES);
+        put_mode(s, MODE_NOTILE_RES);
         set_ue_golomb(&s->pb, 2);        /* Y: DC */
         set_ue_golomb(&s->pb, 0);        /* UV: DC */
         encode_residu_levels(s, b.x, b.y, &levels);
     } else {
-        set_ue_golomb(&s->pb, MODE_NOTILE_NORES);
+        put_mode(s, MODE_NOTILE_NORES);
         set_ue_golomb(&s->pb, 2);
         set_ue_golomb(&s->pb, 0);
     }
@@ -645,7 +761,8 @@ static void mc_predict(VXEncContext *s, MBlock b, MV v, int r)
                 rec_set(s, plane, b.x + i, b.y + j,
                         ref_px(s, r, plane, b.x + i + v.x, b.y + j + v.y));
     }
-    s->vectors[(b.y / 16 + 1) * s->vectors_stride + (b.x / 16 + 1)] = v;
+    s->vectors[(b.y / 16 + 1) * s->vectors_stride + (b.x / 16 + 1)] =
+        s->vxpp ? gba_mv_context(v) : v;
 }
 
 /* Emit one inter macroblock (16x16): mode word, MV delta if any, residual if
@@ -663,7 +780,7 @@ static void encode_inter_mb(VXEncContext *s, MBlock b, int r, MV mv, MV pred,
     int delta = (mv.x != pred.x) || (mv.y != pred.y);
     int mode = mode_tab[!!residual][delta][r];
 
-    set_ue_golomb(&s->pb, mode);
+    put_mode(s, mode);
     if (delta) {
         set_se_golomb(&s->pb, mv.x - pred.x);
         set_se_golomb(&s->pb, mv.y - pred.y);
@@ -894,7 +1011,7 @@ static void set_qtab(VXEncContext *s, int q)
      * 1 reconstructs to ~qtab/64 in the pixel domain, so the effective quant
      * step is qtab[0]/64; H.264's lambda ~= 0.85*qstep^2 for SSD carries over. */
     qstep = s->qtab[0] / 64.0;
-    s->lambda = 0.85 * qstep * qstep;
+    s->lambda = 0.85 * qstep * qstep * (s->lambda_scale > 0 ? s->lambda_scale : 1.0);
 }
 
 static void push_reference(VXEncContext *s)
@@ -927,12 +1044,13 @@ static int encode_frame_bits(VXEncContext *s, uint8_t *buf, int cap, int is_key,
     init_put_bits(&s->pb, buf, cap);
     if (is_key) encode_iframe(s);
     else        encode_pframe(s);
-    while (put_bits_count(&s->pb) % 16)
+    while (!s->vxpp && put_bits_count(&s->pb) % 16)
         put_bits(&s->pb, 1, 0);
+    s->frame_bits = put_bits_count(&s->pb);
     flush_put_bits(&s->pb);
-    nbytes = put_bits_count(&s->pb) / 8;
+    nbytes = (s->frame_bits + 7) / 8;
     push_reference(s);
-    if (commit)
+    if (commit && !s->vxpp)
         for (int i = 0; i + 1 < nbytes; i += 2)
             FFSWAP(uint8_t, buf[i], buf[i + 1]);
     return nbytes;
@@ -1019,6 +1137,8 @@ static av_cold int vxenc_init(AVCodecContext *avctx)
 {
     VXEncContext *s = avctx->priv_data;
 
+    if (!s->zz)
+        s->zz = zigzag_scan;
     if (avctx->width % 16 || avctx->height % 16) {
         av_log(avctx, AV_LOG_ERROR, "dimensions must be multiples of 16\n");
         return AVERROR(EINVAL);
@@ -1165,6 +1285,11 @@ static av_cold int vxenc_close(AVCodecContext *avctx)
     av_freep(&s->coeff_y);
     av_freep(&s->coeff_uv);
     av_freep(&s->vectors);
+    av_freep(&s->frame_buf);
+    av_freep(&s->seg);
+    if (s->recon_fp)
+        fclose(s->recon_fp);
+    s->recon_fp = NULL;
     if (s->fifo) {
         for (int i = 0; i < s->fifo_len; i++)
             av_frame_free(&s->fifo[i]);
@@ -1202,6 +1327,259 @@ const FFCodec ff_vx_encoder = {
     .p.priv_class   = &vxenc_class,
     .init           = vxenc_init,
     FF_CODEC_ENCODE_CB(vxenc_encode),
+    .close          = vxenc_close,
+    CODEC_PIXFMTS(AV_PIX_FMT_RGB24),
+    .p.capabilities = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_DELAY,
+    .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
+};
+
+/* ======================================================================== */
+/* VX++ (GBA Video)                                                          */
+/*                                                                           */
+/* The cartridge stores one continuous bitstream cut into seek segments. A   */
+/* segment opens with its own ue(v) quantizer and holds whole frames, a      */
+/* single 1 bit between consecutive frames and nothing after the last one.   */
+/* Every packet this encoder returns is one segment, in the "GVX1" form      */
+/* gbavxdec.c reads (libavcodec/gba_vx.h); the muxer lays the segments out   */
+/* end to end.                                                               */
+/* ======================================================================== */
+
+/* Invert the cartridge's coefficient codebook. A cell is indexed by the top 12
+ * bits of the stream: bits 0-3 are the code length including its trailing sign
+ * bit, 4-8 the level, 9-14 the zero run before it, 15 whether it ends the
+ * block. Codes starting 0000011 are the escapes and have no direct cell. */
+static void vxpp_build_coef_tables(VXEncContext *s, const uint8_t *blob)
+{
+    for (int idx = 0; idx < GBA_VX_VLC_TABLE_SIZE / 2; idx++) {
+        const unsigned cell = AV_RL16(blob + 2 * idx);
+        const int len = cell & 15, level = (cell >> 4) & 31;
+        const int run = (cell >> 9) & 63, last = cell >> 15;
+        const int code_len = len - 1;
+
+        if ((idx >> 5) == 3 || len < 2 || !level || run > 15)
+            continue;
+        if (s->coef_len[last][run][level])
+            continue;
+        s->coef_code[last][run][level] = idx >> (12 - code_len);
+        s->coef_len[last][run][level]  = code_len;
+    }
+}
+
+/* Append nbits bits (MSB first) to the segment. */
+static int vxpp_seg_append(VXEncContext *s, const uint8_t *src, int nbits)
+{
+    const int64_t need = ((s->seg_bits + nbits) >> 3) + 2;
+    const int sh = s->seg_bits & 7, nbytes = (nbits + 7) >> 3;
+    uint8_t *dst;
+
+    if (need > s->seg_cap) {
+        int64_t cap = FFMAX(need, s->seg_cap * 2 + 65536);
+        uint8_t *p = av_realloc(s->seg, cap);
+        if (!p)
+            return AVERROR(ENOMEM);
+        memset(p + s->seg_cap, 0, cap - s->seg_cap);
+        s->seg     = p;
+        s->seg_cap = cap;
+    }
+    dst = s->seg + (s->seg_bits >> 3);
+    for (int i = 0; i < nbytes; i++) {
+        int b = src[i];
+        if (i == nbytes - 1 && (nbits & 7))
+            b &= 0xFF << (8 - (nbits & 7));
+        dst[i] |= b >> sh;
+        if (sh)
+            dst[i + 1] |= (b << (8 - sh)) & 0xFF;
+    }
+    s->seg_bits += nbits;
+    return 0;
+}
+
+static int vxpp_flush_segment(VXEncContext *s, AVCodecContext *avctx, AVPacket *pkt)
+{
+    const int payload = (s->seg_bits + 7) >> 3;
+    int ret;
+
+    if ((ret = ff_get_encode_buffer(avctx, pkt, GBA_VX_PACKET_HEADER_SIZE + payload, 0)) < 0)
+        return ret;
+    AV_WL32(pkt->data,      GBA_VX_PACKET_MAGIC);
+    AV_WL32(pkt->data + 4,  0);
+    AV_WL32(pkt->data + 8,  s->seg_bits);
+    AV_WL32(pkt->data + 12, s->seg_frames);
+    memcpy(pkt->data + GBA_VX_PACKET_HEADER_SIZE, s->seg, payload);
+    memset(s->seg, 0, FFMIN(s->seg_cap, (int64_t)payload + 2));
+
+    pkt->pts      = s->seg_pts;
+    pkt->dts      = s->seg_pts;
+    pkt->duration = s->seg_frames;
+    pkt->flags   |= AV_PKT_FLAG_KEY;
+    s->seg_bits   = 0;
+    s->seg_frames = 0;
+    return 0;
+}
+
+static int vxpp_encode(AVCodecContext *avctx, AVPacket *pkt,
+                       const AVFrame *frame, int *got_packet)
+{
+    VXEncContext *s = avctx->priv_data;
+    int first, ret;
+
+    *got_packet = 0;
+    if (!frame) {
+        if (!s->seg_frames)
+            return 0;
+        if ((ret = vxpp_flush_segment(s, avctx, pkt)) < 0)
+            return ret;
+        *got_packet = 1;
+        return 0;
+    }
+
+    first = !s->seg_frames;
+    if (first) {
+        uint8_t q[8] = { 0 };
+        PutBitContext qpb;
+
+        init_put_bits(&qpb, q, sizeof(q));
+        set_ue_golomb(&qpb, s->quantizer);
+        ret = put_bits_count(&qpb);
+        flush_put_bits(&qpb);
+        if ((ret = vxpp_seg_append(s, q, ret)) < 0)
+            return ret;
+        s->seg_pts = frame->pts;
+        s->nref    = 0;
+    } else {
+        static const uint8_t marker = 0x80;
+        if ((ret = vxpp_seg_append(s, &marker, 1)) < 0)
+            return ret;
+    }
+
+    rgb24_to_goal(s, frame);
+    encode_frame_bits(s, s->frame_buf, s->frame_buf_size,
+                      first || !(s->seg_frames % s->keyint), 1);
+    if ((ret = vxpp_seg_append(s, s->frame_buf, s->frame_bits)) < 0)
+        return ret;
+    if (s->recon_fp) {
+        fwrite(s->rec[0], 1, (size_t)s->stride[0] * s->height, s->recon_fp);
+        fwrite(s->rec[1], 1, (size_t)s->stride[1] * (s->height / 2), s->recon_fp);
+        fwrite(s->rec[2], 1, (size_t)s->stride[2] * (s->height / 2), s->recon_fp);
+    }
+    s->seg_frames++;
+
+    if (s->segment && s->seg_frames >= s->segment) {
+        if ((ret = vxpp_flush_segment(s, avctx, pkt)) < 0)
+            return ret;
+        *got_packet = 1;
+    }
+    return 0;
+}
+
+static av_cold int vxpp_init(AVCodecContext *avctx)
+{
+    VXEncContext *s = avctx->priv_data;
+    uint8_t *extra;
+    int ret;
+
+    if (avctx->width > 256 || avctx->height > 160) {
+        av_log(avctx, AV_LOG_ERROR,
+               "GBA Video frames are at most 256x160, not %dx%d\n",
+               avctx->width, avctx->height);
+        return AVERROR(EINVAL);
+    }
+    if (avctx->bit_rate > 0) {
+        av_log(avctx, AV_LOG_WARNING,
+               "gba_vx has one quantizer per segment and no rate control; "
+               "choose -quantizer instead of a bit rate\n");
+        avctx->bit_rate = 0;
+    }
+    s->vxpp = 1;
+    s->zz   = vxgb_zigzag_scan;
+    for (int i = 0; i < 24; i++)
+        s->mode_inv[vxgb_mode_map[i]] = i;
+    for (int i = 0; i < 64; i++)
+        s->mask_inv[vxpp_residu_mask_tab[i]] = i;
+
+    if ((ret = vxenc_init(avctx)) < 0)
+        return ret;
+
+    if (s->recon && *s->recon && !(s->recon_fp = avpriv_fopen_utf8(s->recon, "wb"))) {
+        av_log(avctx, AV_LOG_ERROR, "cannot write %s\n", s->recon);
+        return AVERROR(EIO);
+    }
+    s->frame_buf_size = avctx->width * avctx->height * 8 + 4096;
+    s->frame_buf = av_malloc(s->frame_buf_size);
+    if (!s->frame_buf)
+        return AVERROR(ENOMEM);
+
+    /* the codec parameters the decoder takes: tag, quantizer, codebook */
+    av_freep(&avctx->extradata);
+    extra = av_mallocz(GBA_VX_VXPP_EXTRADATA_SIZE + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (!extra)
+        return AVERROR(ENOMEM);
+    avctx->extradata      = extra;
+    avctx->extradata_size = GBA_VX_VXPP_EXTRADATA_SIZE;
+    AV_WL32(extra,     GBA_VX_MAGIC_VXPP);
+    AV_WL32(extra + 4, 0);
+
+    if (s->rom && *s->rom) {
+        uint8_t *map;
+        size_t size;
+
+        if ((ret = av_file_map(s->rom, &map, &size, 0, avctx)) < 0)
+            return ret;
+        if (size < VXPP_CODEBOOK_OFFSET + GBA_VX_VLC_BLOB_SIZE) {
+            av_file_unmap(map, size);
+            av_log(avctx, AV_LOG_ERROR, "%s is too short to be a cartridge\n", s->rom);
+            return AVERROR(EINVAL);
+        }
+        memcpy(extra + GBA_VX_EXTRADATA_SIZE, map + VXPP_CODEBOOK_OFFSET,
+               GBA_VX_VLC_BLOB_SIZE);
+        av_file_unmap(map, size);
+        vxpp_build_coef_tables(s, extra + GBA_VX_EXTRADATA_SIZE);
+    } else {
+        av_log(avctx, AV_LOG_WARNING,
+               "no cartridge given with -rom: every coefficient is written with "
+               "the long escape code, which decodes but is several times larger\n");
+    }
+    return 0;
+}
+
+#define VXPP_OFFSET(x) offsetof(VXEncContext, x)
+static const AVOption vxpp_options[] = {
+    { "quantizer", "global quantizer of every segment (12=best quality/largest .. 161)",
+      VXPP_OFFSET(quantizer), AV_OPT_TYPE_INT, { .i64 = 28 }, 12, 161, VE },
+    { "keyint", "all-intra frame interval inside a segment (a segment's first frame always is)",
+      VXPP_OFFSET(keyint), AV_OPT_TYPE_INT, { .i64 = 1000 }, 1, 100000, VE },
+    { "me_range", "motion search range in luma pixels",
+      VXPP_OFFSET(me_range), AV_OPT_TYPE_INT, { .i64 = 16 }, 0, 64, VE },
+    { "segment", "frames per seek segment, 0 for one segment; the cartridge needs a "
+                 "multiple of 7 so audio and video seek together",
+      VXPP_OFFSET(segment), AV_OPT_TYPE_INT, { .i64 = 196 }, 0, 1 << 20, VE },
+    { "rom", "retail cartridge to take the coefficient codebook from",
+      VXPP_OFFSET(rom), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, VE },
+    { "deadzone", "quantizer rounding offset: 0.5 rounds to nearest, less spends fewer bits on small coefficients",
+      VXPP_OFFSET(deadzone), AV_OPT_TYPE_DOUBLE, { .dbl = 0.36 }, 0.05, 0.5, VE },
+    { "rd_scale", "scales the Lagrange multiplier that trades distortion for bits in mode decisions",
+      VXPP_OFFSET(lambda_scale), AV_OPT_TYPE_DOUBLE, { .dbl = 1.0 }, 0.1, 20, VE },
+    { "recon", "debugging: write every frame's reconstruction (planar 4:2:0) to this file",
+      VXPP_OFFSET(recon), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, VE },
+    { NULL },
+};
+
+static const AVClass vxpp_class = {
+    .class_name = "gba_vx encoder",
+    .item_name  = av_default_item_name,
+    .option     = vxpp_options,
+    .version    = LIBAVUTIL_VERSION_INT,
+};
+
+const FFCodec ff_gba_vx_encoder = {
+    .p.name         = "gba_vx",
+    CODEC_LONG_NAME("ActImagine GBA VX++ Video"),
+    .p.type         = AVMEDIA_TYPE_VIDEO,
+    .p.id           = AV_CODEC_ID_GBA_VX,
+    .priv_data_size = sizeof(VXEncContext),
+    .p.priv_class   = &vxpp_class,
+    .init           = vxpp_init,
+    FF_CODEC_ENCODE_CB(vxpp_encode),
     .close          = vxenc_close,
     CODEC_PIXFMTS(AV_PIX_FMT_RGB24),
     .p.capabilities = AV_CODEC_CAP_DR1 | AV_CODEC_CAP_DELAY,

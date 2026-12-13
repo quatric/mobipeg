@@ -36,6 +36,8 @@ to `encode`.
 | `mods` | 256x192 | DS Mobiclip |
 | `vx` | 256x192 | ActImagine VX (DS) |
 | `fastvideo` | 256x192 | FastVideoDS (`.fv`) |
+| `fvds` | 256x192 | Metroid Prime Hunters: First Hunt demo movie (`.fv`, muxer `-f fvfh`) |
+| `gba_vx` | the movie's own | one movie of a retail GBA Video (VX++) cartridge replaced; needs `--rom` and `--resource` |
 | `flipnote` | 256x192 | DSi Flipnote Studio (`.ppm`), 1-bit dithered, RSA-signed |
 | `flipnote3d` | 320x240 | 3DS Flipnote Studio 3D (`.kwz`), six colours on three layers, dithered; signed when a key is given |
 | `rvid` | 256x192 | RocketVideo (DS), native encoder |
@@ -73,7 +75,7 @@ Audio-only outputs (no `input2`, `--scale`/`--keyframes`/etc. don't apply):
 | `aga` | gbavideo `.aga` for the EZ-Flash GBA audio player: 16384 Hz 8-bit PCM, black cover |
 
 `decode` accepts any of the above, plus decode-only inputs the table in
-README lists as decode-only (the FVMV/Caimans/VX++ GBA Video cartridge
+README lists as decode-only (the FVMV/Caimans GBA Video cartridge
 families, MOC2/MOC3 `.mo`, TiVo `.ty+`/MFS VideoClip
 resources) — nothing
 special to pass, just point it at the file.
@@ -100,6 +102,8 @@ special to pass, just point it at the file.
 | `rvid`, `agv`, `gba_agv` | `pcm`, `none` |
 | `aga` | `pcm` |
 | `fastvideo` | `adpcm`, `none` |
+| `fvds` | `adpcm` (mono FastAudio, 32768 Hz), `none` |
+| `gba_vx` | any but `none` (VX audio, 16384 Hz mono) |
 | `flipnote` | `pcm` (8192 Hz mono), `none` |
 | `flipnote3d` | `pcm` (16364 Hz mono, stored as the note's ADPCM BGM), `none` |
 | `hvqm4`, `gba_ads`, `gba_hydrogen` | `none` (no audio support yet) |
@@ -306,6 +310,19 @@ The player shows pictures 256 wide and up to 192 high (a multiple of 8;
 the file carries coded silence as the reference encoder's does. The encoder
 warns about a frame over the 64 KiB the player has room for; only pictures
 close to noise get there.
+
+## GBA Video VX++ (`gba_vx`)
+`encode.py gba_vx vx clip.mp4 --rom cart.gba --resource N` writes `clip.gba`: the
+cartridge with movie N replaced. Run it without `--resource` to list the movies,
+their picture size and how much room each has. The movie keeps its address and
+picture size (the clip is letterboxed to it, or `--scale`d), plays at 7 fps with
+16384 Hz mono audio, and is cut to a multiple of 7 frames. The quantizer starts at
+`--quantizer` (28) and rises by 3 until the movie fits its room. Seek segments are
+196 frames. `--roundtrip` decodes the result back to `clip.gba.mp4`.
+The ffmpeg encoder (`gba_vx`) takes `-quantizer`, `-segment`, `-keyint`,
+`-me_range`, `-deadzone`, `-rd_scale`, `-rom` (the codebook; without it every
+coefficient uses the long escape code) and `-recon` (debugging: dump what the
+decoder will show). Nothing has been checked on a console or emulator.
 
 ## Environment variables
 
