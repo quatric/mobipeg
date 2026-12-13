@@ -53,6 +53,8 @@ typedef struct MODSDemuxContext {
     int embedded_audio;     /* our in-frame [video][audio][u16 size] layout */
     int audio_codec_id;     /* cached for duration/block math */
     int audio_block;        /* bytes per encoded audio block (decoder wants 1/pkt) */
+    int audio_tracks;       /* >1: the header's channels are N stereo tracks (one per language) */
+    int audio_track_idx;    /* next track to emit for the block being drained */
     /* Audio region split off the current chunk, drained one block per packet. */
     uint8_t *aud_buf;
     int      aud_size;
@@ -138,7 +140,9 @@ static int mods_read_header(AVFormatContext *s)
 
         if (acodec > 1 && acodec != 0xFF)
             m->embedded_audio = 1;
-        if (m->embedded_audio && ach > 2) {
+        /* FastAudio with an even channel count > 2 is a multi-language file
+         * (N stereo tracks side by side), split into N streams below. */
+        if (m->embedded_audio && ach > 2 && !(acodec == 2 && !(ach & 1))) {
             av_log(s, AV_LOG_ERROR, "MODS: unsupported channel count %d\n", ach);
             return AVERROR_INVALIDDATA;
         }
@@ -179,6 +183,34 @@ static int mods_read_header(AVFormatContext *s)
                 m->audio_block = m->audio_channels * 512;    /* 256 samples/block, s16 */
             else
                 m->audio_block = 0;
+
+            /* Multi-language files (e.g. the international DSi + Internet
+             * video: five languages) store N stereo tracks side by side, so
+             * the header reports N*2 channels. Each 256-sample block is laid
+             * out per channel (40 bytes each), so track t owns bytes
+             * [t*80, t*80+80). Expose one stereo stream per track instead of
+             * a single N*2-channel stream that downstream encoders reject. */
+            m->audio_tracks = 1;
+            if (m->audio_codec_id == AV_CODEC_ID_FASTAUDIO &&
+                m->audio_channels > 2 && !(m->audio_channels & 1)) {
+                int ret;
+                m->audio_tracks = m->audio_channels / 2;
+                av_channel_layout_default(&ast->codecpar->ch_layout, 2);
+                for (int t = 1; t < m->audio_tracks; t++) {
+                    AVStream *nast = avformat_new_stream(s, NULL);
+                    if (!nast)
+                        return AVERROR(ENOMEM);
+                    ret = avcodec_parameters_copy(nast->codecpar, ast->codecpar);
+                    if (ret < 0)
+                        return ret;
+                    avpriv_set_pts_info(nast, 64, 1, arate ? arate : 32000);
+                }
+                for (int t = 0; t < m->audio_tracks; t++) {
+                    char title[32];
+                    snprintf(title, sizeof(title), "Audio track %d", t + 1);
+                    av_dict_set(&s->streams[1 + t]->metadata, "title", title, 0);
+                }
+            }
         } else if (acodec == 1 && ach >= 1 && ach <= 2 && arate > 0 &&
                    acodec_info_off > 0 && (pb->seekable & AVIO_SEEKABLE_NORMAL)) {
             /* DS .mods FastAudio-codebook (SX) audio — the same codec as the
@@ -368,6 +400,30 @@ static int mods_emit_audio_block(MODSDemuxContext *m, AVPacket *pkt)
     int blk;
     if (remaining <= 0)
         return AVERROR(EAGAIN);
+    if (m->audio_tracks > 1) {
+        /* One stereo FastAudio block (256 samples) per track, per video-
+         * chunk block; all tracks share a timeline. */
+        const int tb = 2 * 40;
+        int t = m->audio_track_idx;
+        if (remaining < m->audio_block) {
+            m->aud_off = m->aud_size; /* discard trailing partial block */
+            m->audio_track_idx = 0;
+            return AVERROR(EAGAIN);
+        }
+        if (av_new_packet(pkt, tb) < 0)
+            return AVERROR(ENOMEM);
+        memcpy(pkt->data, m->aud_buf + m->aud_off + t * tb, tb);
+        pkt->stream_index = 1 + t;
+        pkt->pts = pkt->dts = m->audio_pts;
+        pkt->flags |= AV_PKT_FLAG_KEY;
+        pkt->duration = 256;
+        if (++m->audio_track_idx == m->audio_tracks) {
+            m->audio_track_idx = 0;
+            m->aud_off += m->audio_block;
+            m->audio_pts += 256;
+        }
+        return 0;
+    }
     if (m->audio_codec_id == AV_CODEC_ID_ADPCM_IMA_NDS)
         blk = remaining;
     else if (m->audio_block > 0) {

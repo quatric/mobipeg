@@ -2134,7 +2134,10 @@ def main():
         cmd1 = (
             [FFENC, "-nostdin", "-y", "-loglevel", "error"]
             + ifmt
-            + ["-i", inp]
+            # Map every audio stream, not just ffmpeg's default pick: multi-language
+            # inputs (e.g. the international DSi + Internet .mods) expose one
+            # stereo stream per language.
+            + ["-i", inp, "-map", "0:v:0", "-map", "0:a?"]
             + dec_vf
             + ["-c:v", "mpeg4", "-q:v", "3", "-c:a", "aac"]
             + extra_args
