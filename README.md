@@ -29,7 +29,7 @@ your computer.
 | FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | ✅ (`encode.py fvds`; muxer `-f fvfh`) | ✅ |
 | GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | - | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
-| GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | - | ✅ |
+| GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | ✅ (`encode.py caimans22`: replaces the movie of the sample cartridge you supply) | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
 | GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | ✅ (`encode.py gba_vx`: replaces one movie of a retail cartridge you supply) | ✅ |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
@@ -232,8 +232,21 @@ Video is 7 fps and audio 16384 Hz mono, so the clip is cut to a multiple of 7 fr
 decoder and checks, bit for bit, that the picture is the encoder's own reconstruction.
 The encoder is plain next to the retail one (flat 8x8 intra blocks, whole-macroblock
 motion), so at the same size it needs a coarser quantizer; short clips in a roomy movie
-look best. Nothing has been run on a console or emulator.
-Decode-only inputs (the FVMV, Caimans, and the VX++ read-back above,
+look best. Nothing has been run on a console or emulator (the Caimans 2.2 encoder below has been).
+Caimans 2.2 encoding (`encode.py caimans22 adpcm clip.mp4 --rom caimans_badboys2.gba`, the
+`caimans22` and `caimans22_audio` encoders and the `caimans22` muxer) works the same way: the
+player and both stream addresses are the cartridge's, so the movie of the publisher's Bad Boys 2
+sample ROM is replaced in place. The cartridge keeps its 2359-frame, 147 s length: a shorter clip
+is followed by empty records that hold its last picture and by silence, a longer one is cut.
+Pictures are 240x104 at 16 fps with 10512 Hz mono audio. The encoder is a vector quantiser
+(k-means codebooks on key pictures, sparse cache updates and skipped tiles on the rest, chosen on
+distortion plus `-lambda` times bits) and keeps the decoder's own frame buffer, so the decoder shows
+exactly what it computed. `test_caimans22_roundtrip.py` checks that, the audio, the untouched
+rest of the ROM and the refusal of other cartridges. Unlike the other GBA encoders this one has
+been run on a player: `tools/gba_video/mgba_vram_match.py` plays the patched cartridge in mGBA and
+finds each VRAM picture it dumps among the decoder's frames (they matched exactly, through key and
+delta pictures and the held tail).
+Decode-only inputs (the FVMV and CaimansPro GBA Video cartridge families, the VX++ read-back above,
 MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
 `encode.py decode <file>`. Series-3 TiVo

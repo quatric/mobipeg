@@ -1632,13 +1632,32 @@ The cold-ROM Python decoder matches hardware framebuffer captures byte for
 byte, and the native FFmpeg implementation is registered as the `caimans22`
 demuxer/video decoder plus the `caimans22_audio` decoder.
 
-The demuxer exposes 2359 RGB555LE frames at exactly 16 fps and synchronized
+The demuxer exposes 2359 BGR555LE frames (the GBA's own order: red in the low
+five bits; they were labelled RGB555LE until the first colour picture came out with
+red and blue swapped) at exactly 16 fps and synchronized
 mono unsigned 8-bit audio at 10512 Hz (657 samples per frame). It trims the
 flat encoded audio tail to 1,549,863 samples, exactly the video duration.
 Native FFmpeg output was compared against the independent Python decoder at
 frames 0, 1, 2, 3, 5, 8, 26, 86, 87, and 2358; every raw-frame MD5 matched.
 The MD5 of the entire decoded, synchronized audio stream also matched
 (`e71ca19cb56bef8155fcdf8db10a5c9b`).
+
+## Caimans 2.2 encoder (completed)
+`libavcodec/caimans22enc.c` (video and audio) and `libavformat/caimans22enc.c` (the
+cartridge muxer) write a clip into the sample cartridge in place of its movie. The
+design, in short: the player and its two stream addresses (0x2710 video, 0x707720
+audio) are the ROM's, so the 2359 records keep their count and their place; the clip's
+records come first, empty delta records (294 bytes, nothing redrawn) hold the last
+picture for the rest, and the bytes left over are zero padding at the end of every
+record's last chunk (the retail records already pad a chunk to an even length). The
+video is vector quantisation chosen on distortion + lambda * bits against the decoder's
+own frame buffer; the audio is the player's IMA ADPCM with a nearest-sample search.
+Checked on the real player: `tools/gba_video/mgba_vram_match.py` plays a patched
+cartridge in mGBA and its VRAM matched the decoder's frames exactly (frames 97, 192,
+314, 465 of an 85 s clip, and the held last picture at 95 s and 105 s). That check
+also showed the demuxer's pixel format was mislabelled: the words are the GBA's
+BGR555 (red in the low five bits), not RGB555, so decoded colours had red and blue
+swapped until this was fixed.
 
 ## Pro container capture utility
 

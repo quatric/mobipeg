@@ -32,7 +32,8 @@ static int video_init(AVCodecContext *avctx)
     Caimans22VideoContext *s = avctx->priv_data;
     static const int threshold[2] = { 2, 5 };
 
-    avctx->pix_fmt = AV_PIX_FMT_RGB555LE;
+    /* the GBA's own order: red is the low five bits */
+    avctx->pix_fmt = AV_PIX_FMT_BGR555LE;
     for (int t = 0; t < 2; t++) {
         for (int value = -128; value < 384; value++) {
             int q;
@@ -309,7 +310,7 @@ const FFCodec ff_caimans22_decoder = {
     .init           = video_init,
     FF_CODEC_DECODE_CB(video_decode),
     .p.capabilities = AV_CODEC_CAP_DR1,
-    CODEC_PIXFMTS(AV_PIX_FMT_RGB555LE),
+    CODEC_PIXFMTS(AV_PIX_FMT_BGR555LE),
 };
 
 /* The Pro player's audio kernel is byte-identical to 2.2's (same step table,

@@ -336,6 +336,7 @@ extern const FFOutputFormat ff_agv_muxer;
 extern const FFOutputFormat ff_agv_gba_muxer;
 extern const FFOutputFormat ff_aga_muxer;
 extern const FFInputFormat  ff_caimans22_demuxer;
+extern const FFOutputFormat ff_caimans22_muxer;
 extern const FFInputFormat  ff_caimanspro_demuxer;
 extern const FFInputFormat  ff_rvid_demuxer;
 extern const FFInputFormat  ff_fv_demuxer;
