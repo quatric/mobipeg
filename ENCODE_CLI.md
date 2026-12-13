@@ -324,7 +324,9 @@ picture size (the clip is letterboxed to it, or `--scale`d), plays at 7 fps with
 The ffmpeg encoder (`gba_vx`) takes `-quantizer`, `-segment`, `-keyint`,
 `-me_range`, `-deadzone`, `-rd_scale`, `-rom` (the codebook; without it every
 coefficient uses the long escape code) and `-recon` (debugging: dump what the
-decoder will show). Nothing has been checked on a console or emulator.
+decoder will show). A patched cartridge has been played in mGBA, where the retail
+player decoded the new stream exactly as the decoder here does; nothing has been run on
+real hardware.
 
 ## Caimans 2.2 (`caimans22`)
 `encode.py caimans22 adpcm clip.mp4 --rom caimans_badboys2.gba` writes `clip.gba`: the
