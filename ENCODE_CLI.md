@@ -74,7 +74,7 @@ Audio-only outputs (no `input2`, `--scale`/`--keyframes`/etc. don't apply):
 
 `decode` accepts any of the above, plus decode-only inputs the table in
 README lists as decode-only (the FVMV/Caimans/VX++ GBA Video cartridge
-families, First Hunt `.fv`, MOC2/MOC3 `.mo`, TiVo `.ty+`/MFS VideoClip
+families, MOC2/MOC3 `.mo`, TiVo `.ty+`/MFS VideoClip
 resources) — nothing
 special to pass, just point it at the file.
 

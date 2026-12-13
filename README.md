@@ -26,7 +26,7 @@ your computer.
 | FastVideo DS | `.fv` | Nintendo DS | ✅ | ✅ |
 | Flipnote Studio | `.ppm` | Nintendo DS / DSi | ✅ | ✅ |
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
-| FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | - | ✅ |
+| FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | ✅ (`encode.py fvds`; muxer `-f fvfh`) | ✅ |
 | GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | - | ✅ (native, bit-exact; no Unicorn needed) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | - | ✅ |
@@ -213,8 +213,16 @@ The `fla2` / `fla3` payloads are Em-Flash (Flash 3-5) movies, rendered by the
 size; `-fla_data 1 -c copy -f data out.swf` writes the movie as an SWF file,
 `-fla_raw 1` the bare payload.
 
+FVDS encoding (`encode.py fvds`, the `fvfh` encoder and muxer) writes 8x8 block
+pictures of copied blocks, motion-vector copies and four-colour 4x4 palettes, plus
+mono FastAudio at 32768 Hz. It uses only block types whose effect stays inside
+the block, so the encoder's reconstruction is the decoder's; `test_fvfh_roundtrip.py`
+checks that two-colour-per-4x4 content decodes bit for bit. The frame-header
+distances are written as byte distances between headers, unchecked against a file
+the retail player accepts. `.fv` also names the FastVideoDS muxer, so the muxer
+must be asked for with `-f fvfh`.
 Decode-only inputs (the FVMV, Caimans, and VX++ GBA Video cartridge families,
-First Hunt `.fv`, MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
+MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
 `encode.py decode <file>`. Series-3 TiVo
 TyStreams (and MFS VideoClip resources) are handled through an internal
