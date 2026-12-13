@@ -1076,8 +1076,10 @@ static int probe_quantizer(VXEncContext *s, AVCodecContext *avctx)
     int chosen = s->quantizer, n = s->fifo_len;
     double best_err = DBL_MAX;
 
-    if (!scratch || n <= 0)
+    if (!scratch || n <= 0) {
+        av_free(scratch);
         return av_clip(s->quantizer, 12, 40);
+    }
 
     for (int i = 0; i < FF_ARRAY_ELEMS(ladder); i++) {
         int q = ladder[i];
