@@ -1,6 +1,16 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 4.8:
+- Encoders and cartridge muxers for the GBA Video families: Caimans 2.2 (`caimans22` format with --rom: vector-quantised video and the player's IMA ADPCM audio, replacing the movie of a Caimans 2.2 cartridge in place) and VX++ (`gba_vx` format with --rom and --resource: rewrites one movie of a retail cartridge in place)
+- FVDS (First Hunt) encoder and muxer (`fvds` format) for the Metroid Prime Hunters: First Hunt demo's .fv movies
+- MODS: files that hold several stereo language tracks, such as the international DSi + Internet videos, now open (ffprobe no longer rejects them); each track is its own stereo stream, and decode maps every audio stream
+- Caimans 2.2 decoder: fixed swapped red and blue (the pixels are BGR555)
+- VX++ decoder: fixed the segment quantizer for retail movies (quantizers 32 to 37 decoded at the wrong step size)
+- encode: outputs are named after the input file (clip.mp4 gives clip.mo) instead of roundtrip_<fmt>_<audio>, and the round-trip preview is written next to it without overwriting the source
+- README: MOC2 / MOC3 are listed under Fisher-Price Pixter Multimedia, not Wii; multi-language MODS audio is noted
+- Fixed integer overflows, a null memmove, a leak, and entry point, timestamp and seek bounds checks in the new GBA Video code
+
 version 4.7:
 - Legacy Mac build: ffmpeg and ffprobe for PowerPC (Mac OS X 10.3 and later, G3 and up) and Intel i386 (10.4 and later), as mobipeg-macos-legacy-ppc-i386.tar.gz, with Mobiclip encoding (the PowerPC slice is built for size and without x264's assembly)
 
