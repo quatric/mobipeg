@@ -678,9 +678,9 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
 {
     int32_t hist[8 + AFRAME_SAMPLES][VXA_LANES];
     int64x2_t err[VXA_LANES / 2];
-    float64x2_t scale_d[VXA_LANES / 2];
+    float64x2_t inv_2scale_d[VXA_LANES / 2];
     int32x4_t scale[VXA_LANES / 4];
-    const float64x2_t seven_d = vdupq_n_f64(7.0), half_d = vdupq_n_f64(0.5);
+    const float64x2_t three_half_d = vdupq_n_f64(3.5), half_d = vdupq_n_f64(0.5);
     const int64_t bound_i = (bound >= (double)INT64_MAX) ? INT64_MAX : (int64_t)floor(bound);
     const int64x2_t bound_v = vdupq_n_s64(bound_i);
     const int32x4_t seven = vdupq_n_s32(7), zero = vdupq_n_s32(0);
@@ -691,9 +691,12 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
             hist[j][l] = q->ch->samples_prev[j];
 
     for (int v = 0; v < VXA_LANES / 4; v++) {
+        float64x2_t s0, s1;
         scale[v] = vld1q_s32(g->scale + 4 * v);
-        scale_d[2 * v]     = vcvtq_f64_s64(vmovl_s32(vget_low_s32(scale[v])));
-        scale_d[2 * v + 1] = vcvtq_f64_s64(vmovl_high_s32(scale[v]));
+        s0 = vcvtq_f64_s64(vmovl_s32(vget_low_s32(scale[v])));
+        s1 = vcvtq_f64_s64(vmovl_high_s32(scale[v]));
+        inv_2scale_d[2 * v]     = vdivq_f64(half_d, s0);
+        inv_2scale_d[2 * v + 1] = vdivq_f64(half_d, s1);
     }
     for (int l = 0; l < VXA_LANES; l += 2) {
         const int64_t e[2] = { l < g->n ? 0 : INT64_MAX, l + 1 < g->n ? 0 : INT64_MAX };
@@ -728,8 +731,8 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
                 float64x2_t n1 = vcvtq_f64_s64(vmovl_high_s32(num));
                 int32x4_t val;
 
-                n0 = vrndxq_f64(vmulq_f64(vaddq_f64(vdivq_f64(n0, scale_d[2 * v]),     seven_d), half_d));
-                n1 = vrndxq_f64(vmulq_f64(vaddq_f64(vdivq_f64(n1, scale_d[2 * v + 1]), seven_d), half_d));
+                n0 = vrndxq_f64(vfmaq_f64(three_half_d, n0, inv_2scale_d[2 * v]));
+                n1 = vrndxq_f64(vfmaq_f64(three_half_d, n1, inv_2scale_d[2 * v + 1]));
                 val = vcombine_s32(vmovn_s64(vcvtq_s64_f64(n0)), vmovn_s64(vcvtq_s64_f64(n1)));
                 val = vminq_s32(vmaxq_s32(val, zero), seven);
                 vst1q_s32(g->pv[k] + 4 * v, val);
@@ -1083,16 +1086,25 @@ static int encode_block_prepare_ch(const VXAudioEncContext *s, VXAChan *ch,
     /* joint closed-loop search: prev_frame_offset (LTP lag) x gain x phase */
     if (!intra && s->ltp && ch->have_prev) {
         /* excitation baselines the decoder builds before adding grid pulses */
-        int concat[AFRAME_SAMPLES * 2];
+        int rconcat[AFRAME_SAMPLES * 2];
 
         for (int i = 0; i < AFRAME_SAMPLES; i++) {
-            concat[i]                  = ch->have_prev2 ? ch->pulses_prev2[i] : 0;
-            concat[AFRAME_SAMPLES + i] = ch->pulses_prev[i];
+            rconcat[AFRAME_SAMPLES * 2 - 1 - i] = ch->have_prev2 ? ch->pulses_prev2[i] : 0;
+            rconcat[AFRAME_SAMPLES - 1 - i]     = ch->pulses_prev[i];
         }
         for (int i = 0; i < AFRAME_SAMPLES; i++) {
             int volume = FFMIN3(8, i + 1, AFRAME_SAMPLES - i);
-            for (int pfo = 0; pfo < 0x7e; pfo++)
-                q->baseline[i][pfo] = (concat[i + 0x7f - pfo] * volume) >> 4;
+            const int32_t *src = &rconcat[128 - i];
+            int32_t *dst = q->baseline[i];
+            int pfo = 0;
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+            for (; pfo <= 0x7e - 4; pfo += 4) {
+                int32x4_t v = vmulq_n_s32(vld1q_s32(src + pfo), volume);
+                vst1q_s32(dst + pfo, vshrq_n_s32(v, 4));
+            }
+#endif
+            for (; pfo < 0x7e; pfo++)
+                dst[pfo] = (src[pfo] * volume) >> 4;
         }
 
         q->lagged = 1;

@@ -362,31 +362,45 @@ static void fa_solve_factored(const FAPadGram *pg, const double *b, double *x)
 /* Starting point, gain and levels of the pulses whose response comes
  * closest to target.  pg[pad] holds the pre-factored Gram matrix for each
  * starting point. */
-static void fa_search_group(const float *h, const FAPadGram pg[4],
+static void fa_search_group(const double hd[FA_GROUP], const FAPadGram pg[4],
                             const float *gain_tab, const double *target,
                             int *best_pad, int *best_gain, int best_levels[FA_PULSES])
 {
     double best_err = DBL_MAX;
-    double b[FA_PULSES], amp[FA_PULSES], gq[FA_PULSES_PAD];
+    double b_all[FA_GROUP], b[FA_PULSES], amp[FA_PULSES], gq[FA_PULSES_PAD];
     int q[FA_PULSES];
 
     *best_pad = *best_gain = 0;
     for (int j = 0; j < FA_PULSES; j++)
         best_levels[j] = 4;
 
+    for (int pj = 0; pj < FA_GROUP; pj++) {
+        const int len = FA_GROUP - pj;
+        const double *tp = target + pj;
+        int n = 0;
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+        float64x2_t acc0 = vdupq_n_f64(0.0);
+        float64x2_t acc1 = vdupq_n_f64(0.0);
+        for (; n <= len - 4; n += 4) {
+            acc0 = vaddq_f64(acc0, vmulq_f64(vld1q_f64(hd + n),     vld1q_f64(tp + n)));
+            acc1 = vaddq_f64(acc1, vmulq_f64(vld1q_f64(hd + n + 2), vld1q_f64(tp + n + 2)));
+        }
+        double sum = vaddvq_f64(vaddq_f64(acc0, acc1));
+#else
+        double sum = 0;
+#endif
+        for (; n < len; n++)
+            sum += hd[n] * tp[n];
+        b_all[pj] = sum;
+    }
+
     for (int pad = 0; pad < 4; pad++) {
         const FAPadGram *p = &pg[pad];
         double peak = 0;
         int g0 = 0;
 
-        for (int j = 0; j < FA_PULSES; j++) {
-            const int pj = pad + 3 * j;
-            double sum = 0;
-
-            for (int n = pj; n < FA_GROUP; n++)
-                sum += h[n - pj] * target[n];
-            b[j] = sum;
-        }
+        for (int j = 0; j < FA_PULSES; j++)
+            b[j] = b_all[pad + 3 * j];
         fa_solve_factored(p, b, amp);
         for (int j = 0; j < FA_PULSES; j++)
             peak = FFMAX(peak, fabs(amp[j]));
@@ -471,6 +485,7 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
                                uint8_t *dst)
 {
     float x[FA_HISTORY + 256 + FA_LOOKAHEAD], m[8], h[FA_GROUP];
+    double hd[FA_GROUP];
     double win[FA_WINDOW], r[FA_ORDER + 1], refl[FA_ORDER];
     double corr[FA_PULSES][FA_GROUP + 1];
     FAPadGram pg[4];
@@ -494,9 +509,19 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
         win[i] = pre * s->window[i];
     }
     for (int k = 0; k <= FA_ORDER; k++) {
+        int i = k;
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+        float64x2_t acc0 = vdupq_n_f64(0.0);
+        float64x2_t acc1 = vdupq_n_f64(0.0);
+        for (; i <= FA_WINDOW - 4; i += 4) {
+            acc0 = vaddq_f64(acc0, vmulq_f64(vld1q_f64(win + i),     vld1q_f64(win + i - k)));
+            acc1 = vaddq_f64(acc1, vmulq_f64(vld1q_f64(win + i + 2), vld1q_f64(win + i - k + 2)));
+        }
+        double sum = vaddvq_f64(vaddq_f64(acc0, acc1));
+#else
         double sum = 0;
-
-        for (int i = k; i < FA_WINDOW; i++)
+#endif
+        for (; i < FA_WINDOW; i++)
             sum += win[i] * win[i - k];
         r[k] = sum * s->lag_window[k];
     }
@@ -520,6 +545,8 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
     memset(h, 0, sizeof(h));
     h[0] = 1;
     fa_synthesize(&impulse, m, h, FA_GROUP);
+    for (int i = 0; i < FA_GROUP; i++)
+        hd[i] = h[i];
     for (int d = 0; d < FA_PULSES; d++) {
         corr[d][0] = 0;
         for (int i = 0; i < FA_GROUP; i++) {
@@ -548,7 +575,7 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
             const float left = in[i] - buf[i];
             target[i] = left;
         }
-        fa_search_group(h, pg, s->gain, target, &pads[g], &gains[g], levels[g]);
+        fa_search_group(hd, pg, s->gain, target, &pads[g], &gains[g], levels[g]);
 
         memset(buf, 0, sizeof(buf));
         gain = s->gain[gains[g]];
