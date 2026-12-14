@@ -36,6 +36,7 @@ your computer.
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
 | MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
+| MOC1 | `.mo` | Early Mobiclip phone clips | - | - (encrypted and licensed; recognised and refused with a reason, see `doc/mobiclip_moc1.md`) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
