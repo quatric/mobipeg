@@ -395,6 +395,7 @@ OBJS-$(CONFIG_FASTAUDIO_DECODER)       += fastaudio.o
 OBJS-$(CONFIG_FASTAUDIO_ENCODER)       += fastaudio.o
 OBJS-$(CONFIG_VX_AUDIO_DECODER) += vx_audio.o vx.o
 OBJS-$(CONFIG_VX_AUDIO_ENCODER) += vx_audio_enc.o
+OBJS-$(CONFIG_MOCMUS1_DECODER)           += mocmus1.o
 OBJS-$(CONFIG_FFV1_DECODER)            += ffv1dec.o ffv1_parse.o ffv1.o
 OBJS-$(CONFIG_FFV1_ENCODER)            += ffv1enc.o ffv1_parse.o ffv1.o
 OBJS-$(CONFIG_FFV1_VULKAN_ENCODER)     += ffv1enc.o ffv1.o ffv1_vulkan.o ffv1enc_vulkan.o
