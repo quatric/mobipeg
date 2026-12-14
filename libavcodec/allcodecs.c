@@ -221,6 +221,7 @@ extern const FFCodec ff_gbamobi_decoder;
 extern const FFCodec ff_vid2gba_decoder;
 extern const FFCodec ff_gbav_decoder;
 extern const FFCodec ff_m3gbm_decoder;
+extern const FFCodec ff_mocvid3_decoder;
 extern const FFCodec ff_agv_encoder;
 extern const FFCodec ff_agv_decoder;
 extern const FFCodec ff_caimans22_encoder;

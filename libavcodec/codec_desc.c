@@ -2154,6 +2154,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
+        .id        = AV_CODEC_ID_MOCVID3,
+        .type      = AVMEDIA_TYPE_VIDEO,
+        .name      = "mocvid3",
+        .long_name = NULL_IF_CONFIG_SMALL("MobiClip vid3 (Symbian)"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
         .id        = AV_CODEC_ID_PCM_S16LE,
         .type      = AVMEDIA_TYPE_AUDIO,
         .name      = "pcm_s16le",

@@ -43,7 +43,8 @@ your computer.
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
 | MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MOC1 | `.mo` | Early Mobiclip phone clips | - | - (encrypted and licensed; recognised and refused with a reason, see `doc/mobiclip_moc1.md`) |
-| MOC3 `vid3`/`vxs1`/`wxs1`, MOR3, MOA3 | `.mo` | Symbian phone clips and ringtones | - | - (recognised and refused with a reason, see `doc/mobiclip_symbian_players.md`) |
+| MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (video only, the audio is not decoded) | `mocvid3` | - |
+| MOC3 `vxs1`/`wxs1`, MOA3 | `.mo` | Symbian phone clips | - | - (recognised and refused with a reason, see `doc/mobiclip_symbian_players.md`) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
@@ -222,7 +223,8 @@ python3 encode.py flipnote3d pcm input.mp4 --flipnote-key kwz_key.der
 MOC2 and MOC3 are the two MobiClip container generations that predate the
 `.mo` layout the `mo` demuxer reads, and use the same `.mo` extension. The
 `moc3` demuxer covers the `fla2`, `fla3`, `gvi3`, `vid2` and `vid3` payload
-tags; `vid2`/`vid3` carry MOC5-style chunk headers, while `fla2`, `fla3` and
+tags; `vid2` carries MOC5-style chunk headers, `vid3` (the `MOR3` ringtones) is decoded by
+`mocvid3` (`doc/mobiclip_symbian_players.md`), while `fla2`, `fla3` and
 `gvi3` are Em-Flash movies (below). It is decode-only (new files are written
 in the `mo` layout), and `vid2` seeking is not implemented. Its header size is not fixed (64 bytes on MOC2,
 240/284/288/292 on MOC3), so it is read from the header rather than assumed.
