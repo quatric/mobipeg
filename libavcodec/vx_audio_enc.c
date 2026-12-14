@@ -345,11 +345,31 @@ static void kmeans64(AVCodecContext *avctx, double (*data)[8], int64_t nv, int16
 static int vq_nearest(const int16_t cb[VQN][8], const double t[8])
 {
     double best = 1e30; int bi = 0;
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+    const float64x2_t t0 = vld1q_f64(t);
+    const float64x2_t t1 = vld1q_f64(t + 2);
+    const float64x2_t t2 = vld1q_f64(t + 4);
+    const float64x2_t t3 = vld1q_f64(t + 6);
+    for (int v = 0; v < VQN; v++) {
+        int16x8_t cv = vld1q_s16(cb[v]);
+        int32x4_t c_lo = vmovl_s16(vget_low_s16(cv));
+        int32x4_t c_hi = vmovl_s16(vget_high_s16(cv));
+        float64x2_t e0 = vsubq_f64(t0, vcvtq_f64_s64(vmovl_s32(vget_low_s32(c_lo))));
+        float64x2_t e1 = vsubq_f64(t1, vcvtq_f64_s64(vmovl_high_s32(c_lo)));
+        float64x2_t e2 = vsubq_f64(t2, vcvtq_f64_s64(vmovl_s32(vget_low_s32(c_hi))));
+        float64x2_t e3 = vsubq_f64(t3, vcvtq_f64_s64(vmovl_high_s32(c_hi)));
+        float64x2_t s0 = vfmaq_f64(vmulq_f64(e0, e0), e2, e2);
+        float64x2_t s1 = vfmaq_f64(vmulq_f64(e1, e1), e3, e3);
+        double d = vaddvq_f64(vaddq_f64(s0, s1));
+        if (d < best) { best = d; bi = v; }
+    }
+#else
     for (int v = 0; v < VQN; v++) {
         double d = 0;
         for (int j = 0; j < 8; j++) { double e = t[j] - cb[v][j]; d += e * e; }
         if (d < best) { best = d; bi = v; }
     }
+#endif
     return bi;
 }
 
