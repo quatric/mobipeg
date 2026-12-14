@@ -52,6 +52,32 @@ and others) fails at once with an invalid quantiser. So `vid3` is not the MOC5 b
 decoder reads; it is the older codec of the Symbian players (Actimagine's brochure calls it
 FastVideo: no DCT, a 25 KB decoder). Its decoder is ARM code and was not reverse engineered.
 
+## Reading the decoder with Ghidra
+
+The ARM code of a plain S60 v2 build (`Motocross-s60.sis`, 303 KB) loads in a headless Ghidra
+once it is wrapped in a minimal ELF: one executable segment at 0x10000000 holding the E32
+image's code (from the code offset in its header, 0x7c, for `text size` bytes). Ghidra 12
+needs Java 25 or newer. That finds about 1600 functions. The addresses below are those of this
+build's ELF; a file offset is the address minus 0x10000000 plus 0x7c.
+
+* The class for `vid2`/`vid3` has its vtable at 0x10047380. Its init method (0x10005670) reads
+  the header words in order into the object: word 0, then width, height, the word at +0x14,
+  the word at +0x18, the word at +0x20, then two more that `vid2` reads and `vid3` sets to zero.
+  It allocates two frame buffers of `width * height * 2` bytes, so the picture is 16 bits per
+  pixel and is double buffered. The decode method (0x10005914) swaps the buffers and calls the
+  frame decoder through a pointer to 0x100381cc.
+* That decoder (0x100381cc) walks the picture in blocks of 8 by 8 pixels (width and height
+  shifted right by 3), one call of the block routine at 0x100346b4 per block, and steps 16
+  bytes (eight 16 bit pixels) along a row. A neighbouring routine (0x100384cc) unpacks ten
+  words of the stream into one block description of many 3 bit fields.
+* So `vid3` is a block codec on 16 bit pixels with no DCT, as the FastVideo sheet says. The
+  block routine and its tables were not decoded.
+* `wxs1` is not only in the Symbian demos: the user's Windows Mobile package (`Treo700`,
+  `autoplay.mo`, 1.8 MB) and the Palm OS package in `Treo650.rar` (`Mobiclip.mo`, 4 MB) are
+  both `MOC3` clips of type `wxs1`. No file with the magic `MOC4` exists in the archive, the
+  `mobicrap` folder, the SDK extract or anywhere else on the SSD that was scanned (about 780,000
+  files, not the whole disk), and none of the players contain the string.
+
 ## Licensing, confirmed
 
 The 652 KB S60 v2 player has the strings of an online licence check
