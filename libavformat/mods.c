@@ -213,7 +213,7 @@ static int mods_read_header(AVFormatContext *s)
             m->embedded_audio = 1;
         /* FastAudio with an even channel count > 2 is a multi-language file
          * (N stereo tracks side by side), split into N streams below. */
-        if (m->embedded_audio && ((ach > 2 && !(acodec == 2 && !(ach & 1))) || ach > 32)) {
+        if (m->embedded_audio && (ach < 0 || (ach > 2 && !(acodec == 2 && !(ach & 1))) || ach > 32)) {
             av_log(s, AV_LOG_ERROR, "MODS: unsupported channel count %d\n", ach);
             return AVERROR_INVALIDDATA;
         }

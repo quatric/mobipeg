@@ -377,6 +377,7 @@ const FFInputFormat ff_gbamobi_demuxer = {
     .p.long_name    = NULL_IF_CONFIG_SMALL("ActImagine Mobiclip GBA v1"),
     .p.extensions   = "gba",
     .p.priv_class   = &gm_class,
+    .flags_internal = FF_INFMT_FLAG_INIT_CLEANUP,
     .priv_data_size = sizeof(GMContext),
     .read_probe     = gm_probe,
     .read_header    = gm_read_header,

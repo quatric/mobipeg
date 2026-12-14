@@ -343,6 +343,7 @@ const FFInputFormat ff_gbavmk_demuxer = {
     .p.long_name    = NULL_IF_CONFIG_SMALL("VMKFS Game Boy Advance video cartridge"),
     .p.extensions   = "gba",
     .p.priv_class   = &vmk_class,
+    .flags_internal = FF_INFMT_FLAG_INIT_CLEANUP,
     .priv_data_size = sizeof(VMKContext),
     .read_probe     = vmk_probe,
     .read_header    = vmk_read_header,

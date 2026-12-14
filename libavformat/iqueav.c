@@ -278,6 +278,7 @@ const FFInputFormat ff_iqueav_demuxer = {
     .p.name         = "iqueav",
     .p.long_name    = NULL_IF_CONFIG_SMALL("iQue AV Centre GBA ROM"),
     .p.priv_class   = &iq_class,
+    .flags_internal = FF_INFMT_FLAG_INIT_CLEANUP,
     .priv_data_size = sizeof(IQContext),
     .read_header    = iq_read_header,
     .read_packet    = iq_read_packet,
