@@ -32,6 +32,7 @@
 typedef struct MOC3DemuxContext {
     const AVClass *class;       /* MUST be first: demuxer has a priv_class */
     int        is_vid2;         /* vid2 uses MOC5-style chunks, fla2 is raw bitstream */
+    int        is_vid3;         /* vid3: the records of the Symbian ringtone clips */
     int64_t    data_start;      /* offset where video data begins */
     int        current_frame;
     int        frame_count;
@@ -336,6 +337,88 @@ static int moc3_load_fla(AVFormatContext *s, int *w, int *h, int *rate, int *nfr
     return 0;
 }
 
+/*
+ * vid3 files (the "MOR3" ringtone clips) have no payload size where the other
+ * types keep it.  The header region ends with eight LE32 words instead:
+ *
+ *   0   width         (at most 240, a multiple of 8)
+ *   4   height        (a multiple of 8)
+ *   8   frame rate    8.8 fixed point
+ *   12  the file size minus 288, where a signature-looking trailer starts
+ *   16  a word of unknown meaning (5632 and 8668 in the files seen)
+ *   20  three more words (120, 96 and 1 in the files seen)
+ *
+ * followed by one record per frame:
+ *
+ *   0   size       LE32, of the rest of the record
+ *   4   two LE32, minus the offset of the first record (0 in the first)
+ *   12  frame number
+ *   16  size of what follows up to the audio, LE32
+ *   20  the two LE32 sizes that start a mocvid3 picture, then the picture
+ *   ..  audio, 76 or 116 bytes of data this demuxer does not decode
+ *
+ * and finally a record whose size is 0.
+ */
+static int moc3_read_vid3_header(AVFormatContext *s, AVStream *vst, uint32_t hdr_size)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    uint32_t w, h, rate;
+
+    if (avio_seek(pb, hdr_size, SEEK_SET) < 0)
+        return AVERROR_INVALIDDATA;
+    w    = avio_rl32(pb);
+    h    = avio_rl32(pb);
+    rate = avio_rl32(pb);
+    if (avio_feof(pb) || !w || w > 240 || (w & 7) || !h || h > 2048 || (h & 7) ||
+        !rate || rate > 255 << 8) {
+        av_log(s, AV_LOG_ERROR, "invalid vid3 header (%ux%u, rate %u/256)\n", w, h, rate);
+        return AVERROR_INVALIDDATA;
+    }
+
+    m->is_vid3        = 1;
+    m->data_start     = hdr_size + 32;
+    m->next_chunk_pos = m->data_start;
+    vst->codecpar->codec_id = AV_CODEC_ID_MOCVID3;
+    vst->codecpar->width    = w;
+    vst->codecpar->height   = h;
+    avpriv_set_pts_info(vst, 64, 256, rate);
+    return 0;
+}
+
+static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    int64_t pos = m->next_chunk_pos;
+    uint32_t size, frame, cs;
+    int ret;
+
+    if (avio_seek(pb, pos, SEEK_SET) < 0)
+        return AVERROR_EOF;
+    size = avio_rl32(pb);
+    avio_skip(pb, 8);
+    frame = avio_rl32(pb);
+    cs    = avio_rl32(pb);
+    if (avio_feof(pb) || !size)
+        return AVERROR_EOF;
+    if (size < 12 || cs < 8 || cs > size - 12 || frame != m->current_frame)
+        return AVERROR_INVALIDDATA;
+
+    ret = av_get_packet(pb, pkt, cs + 8);
+    if (ret < 0)
+        return ret;
+    pkt->stream_index = 0;
+    pkt->pts = pkt->dts = m->current_frame;
+    pkt->duration = 1;
+    if (!m->current_frame)
+        pkt->flags |= AV_PKT_FLAG_KEY;
+    pkt->pos = pos;
+    m->current_frame++;
+    m->next_chunk_pos = pos + 16 + (int64_t)size;
+    return ret;
+}
+
 static int moc3_read_header(AVFormatContext *s)
 {
     MOC3DemuxContext *m = s->priv_data;
@@ -359,8 +442,7 @@ static int moc3_read_header(AVFormatContext *s)
     tag = avio_rl32(pb);
     if (hdr_size < 16 || hdr_size > (1 << 20))
         return AVERROR_INVALIDDATA;
-    if (moc3_unsupported_tag(tag) ||
-        (magic == MKTAG('M', 'O', 'R', '3') && tag == MKTAG('v', 'i', 'd', '3'))) {
+    if (moc3_unsupported_tag(tag)) {
         av_log(s, AV_LOG_ERROR,
                "MobiClip %c%c%c%c clip of type '%c%c%c%c' is recognised, but its codec is not "
                "implemented (it only exists as ARM code in the Symbian players)\n",
@@ -369,7 +451,7 @@ static int moc3_read_header(AVFormatContext *s)
         return AVERROR_PATCHWELCOME;
     }
 
-    m->is_vid2 = (tag == MKTAG('v', 'i', 'd', '2') || tag == MKTAG('v', 'i', 'd', '3'));
+    m->is_vid2 = tag == MKTAG('v', 'i', 'd', '2');
     /* gvi3 is the same scrambled SWF body as fla2/fla3 (every sample descrambles
      * to a clean tag stream), not a video bitstream. */
     m->is_fla  = (tag == MKTAG('f', 'l', 'a', '2') || tag == MKTAG('f', 'l', 'a', '3') ||
@@ -383,6 +465,9 @@ static int moc3_read_header(AVFormatContext *s)
     m->handle_audio_packet = 0;
     m->frame_offsets = NULL;
     m->nb_frames = 0;
+
+    if (tag == MKTAG('v', 'i', 'd', '3'))
+        return moc3_read_vid3_header(s, vst, hdr_size);
 
     /* field1 (8/10/14), then the hdr_size-byte header region.  Most of that
      * region is a constant licence blob (byte-identical across files); only its
@@ -482,6 +567,9 @@ static int moc3_read_packet(AVFormatContext *s, AVPacket *pkt)
     MOC3DemuxContext *m = s->priv_data;
     AVIOContext *pb = s->pb;
     int ret;
+
+    if (m->is_vid3)
+        return moc3_read_vid3_packet(s, pkt);
 
     if (m->is_vid2) {
         /* vid2: MOC5-style chunks with chunk_size/video_size */
@@ -619,6 +707,14 @@ static int moc3_read_seek(AVFormatContext *s, int stream_index, int64_t timestam
 {
     MOC3DemuxContext *m = s->priv_data;
 
+    if (m->is_vid3) {
+        /* the records are not indexed: only a rewind is possible */
+        if (timestamp > 0)
+            return AVERROR(ENOSYS);
+        m->current_frame  = 0;
+        m->next_chunk_pos = m->data_start;
+        return 0;
+    }
     if (m->is_vid2) {
         /* vid2 seek not yet implemented */
         return AVERROR(ENOSYS);
