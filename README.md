@@ -267,6 +267,7 @@ rest of the ROM and the refusal of other cartridges. Unlike the other GBA encode
 been run on a player: `tools/gba_video/mgba_vram_match.py` plays the patched cartridge in mGBA and
 finds each VRAM picture it dumps among the decoder's frames (they matched exactly, through key and
 delta pictures and the held tail).
+GBA video projects that were read but not turned into code, and why, are listed in `doc/gba-formats-reviewed.md`.
 Decode-only inputs (the FVMV, GBA Mobiclip v1, vid2gba, VMKFS, GbaVideo, iQue AV Centre and CaimansPro GBA Video cartridge families, the VX++ read-back above,
 MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
