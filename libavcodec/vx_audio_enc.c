@@ -57,6 +57,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "libavutil/cpu.h"
 #include "libavutil/intfloat.h"
 #include "libavutil/intreadwrite.h"
 #include "libavutil/mem.h"
@@ -762,6 +763,137 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
         g->err[l] = INFINITY;
 }
 #define vxa_search_group vxa_search_group_neon
+#elif ARCH_X86_64 && defined(__GNUC__)
+#include <immintrin.h>
+
+/* The same recursion again, four lanes to an SSE4.2 vector, for x86-64 CPUs
+ * that have it (picked at run time; the rest run vxa_search_group_c()).  The
+ * operations are those of the scalar code -- 32-bit wrapping integer
+ * arithmetic, a 64-bit prediction sum, and the same divide and round in double
+ * precision, with no fused multiply-add -- so the lanes come out bit for bit.
+ *
+ * pmuldq multiplies the even dwords of a vector, so every 32 x 32 -> 64 bit
+ * product is done twice, on the vector and on the vector shifted down a dword:
+ * "e" holds lanes 0 and 2 of a vector's four, "o" lanes 1 and 3.  Only the low
+ * 32 bits of a prediction >> 14 are used, which a logical shift gives as well
+ * as an arithmetic one (SSE has no 64-bit arithmetic shift). */
+__attribute__((target("sse4.2")))
+static void vxa_search_group_sse42(const VXASearch *q, VXAGroup *g, double bound)
+{
+    int32_t hist[8 + AFRAME_SAMPLES][VXA_LANES];
+    __m128i err_e[VXA_LANES / 4], err_o[VXA_LANES / 4];
+    __m128i valid_e[VXA_LANES / 4], valid_o[VXA_LANES / 4];
+    __m128i scale[VXA_LANES / 4];
+    __m128d scale_d[VXA_LANES / 2];
+    const __m128d seven_d = _mm_set1_pd(7.0), half_d = _mm_set1_pd(0.5);
+    const int64_t bound_i = (bound >= (double)INT64_MAX) ? INT64_MAX : (int64_t)floor(bound);
+    const __m128i bound_v = _mm_set1_epi64x(bound_i);
+    const __m128i seven = _mm_set1_epi32(7), zero = _mm_setzero_si128();
+    const __m128i c4000 = _mm_set1_epi32(0x4000);
+    int next = g->pad, k = 0;
+
+    for (int j = 0; j < 8; j++)
+        for (int l = 0; l < VXA_LANES; l++)
+            hist[j][l] = q->ch->samples_prev[j];
+
+    for (int v = 0; v < VXA_LANES / 4; v++) {
+        const int l = 4 * v;
+
+        scale[v]         = _mm_loadu_si128((const __m128i *)(g->scale + l));
+        scale_d[2 * v]     = _mm_cvtepi32_pd(scale[v]);
+        scale_d[2 * v + 1] = _mm_cvtepi32_pd(_mm_unpackhi_epi64(scale[v], scale[v]));
+        err_e[v] = err_o[v] = zero;
+        /* lanes past g->n take no part in deciding whether to stop */
+        valid_e[v] = _mm_set_epi64x(l + 2 < g->n ? -1 : 0, l     < g->n ? -1 : 0);
+        valid_o[v] = _mm_set_epi64x(l + 3 < g->n ? -1 : 0, l + 1 < g->n ? -1 : 0);
+    }
+
+    for (int i = 0; i < AFRAME_SAMPLES; i++) {
+        const int *inf = q->quarters[i >> 5];
+        const int32_t *bl = g->baseline + i * VXA_BL_STRIDE;
+        const __m128i t = _mm_set1_epi32(q->target[i]);
+        const int place = i == next;
+        __m128i c[8];
+
+        for (int j = 0; j < 8; j++)
+            c[j] = _mm_set1_epi32(inf[j]);
+
+        for (int v = 0; v < VXA_LANES / 4; v++) {
+            __m128i pe = zero, po = zero;
+            __m128i pulse = _mm_loadu_si128((const __m128i *)(bl + 4 * v)), sample, d, ds;
+
+            /* tap j multiplies the sample j + 1 back, which is row i + 7 - j */
+            for (int j = 7; j >= 0; j--) {
+                const __m128i x = _mm_loadu_si128((const __m128i *)(hist[i + 7 - j] + 4 * v));
+                pe = _mm_add_epi64(pe, _mm_mul_epi32(x, c[j]));
+                po = _mm_add_epi64(po, _mm_mul_epi32(_mm_srli_epi64(x, 32), c[j]));
+            }
+
+            if (place) {
+                const __m128i pr  = _mm_blend_epi16(_mm_srli_epi64(pe, 14),
+                                                    _mm_slli_epi64(_mm_srli_epi64(po, 14), 32), 0xCC);
+                const __m128i num = _mm_sub_epi32(_mm_sub_epi32(t, pr), pulse);
+                __m128d n0 = _mm_cvtepi32_pd(num);
+                __m128d n1 = _mm_cvtepi32_pd(_mm_unpackhi_epi64(num, num));
+                __m128i val;
+
+                n0 = _mm_round_pd(_mm_mul_pd(_mm_add_pd(_mm_div_pd(n0, scale_d[2 * v]),     seven_d), half_d),
+                                  _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+                n1 = _mm_round_pd(_mm_mul_pd(_mm_add_pd(_mm_div_pd(n1, scale_d[2 * v + 1]), seven_d), half_d),
+                                  _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+                val = _mm_unpacklo_epi64(_mm_cvtpd_epi32(n0), _mm_cvtpd_epi32(n1));
+                val = _mm_min_epi32(_mm_max_epi32(val, zero), seven);
+                _mm_storeu_si128((__m128i *)(g->pv[k] + 4 * v), val);
+                pulse = _mm_add_epi32(pulse, _mm_mullo_epi32(_mm_sub_epi32(_mm_slli_epi32(val, 1), seven),
+                                                             scale[v]));
+            }
+
+            sample = _mm_blend_epi16(
+                _mm_srli_epi64(_mm_add_epi64(pe, _mm_mul_epi32(pulse, c4000)), 14),
+                _mm_slli_epi64(_mm_srli_epi64(_mm_add_epi64(po, _mm_mul_epi32(_mm_srli_epi64(pulse, 32), c4000)),
+                                              14), 32), 0xCC);
+            _mm_storeu_si128((__m128i *)(hist[8 + i] + 4 * v), sample);
+
+            d  = _mm_sub_epi32(sample, t);
+            ds = _mm_srli_epi64(d, 32);
+            err_e[v] = _mm_add_epi64(err_e[v], _mm_mul_epi32(d, d));
+            err_o[v] = _mm_add_epi64(err_o[v], _mm_mul_epi32(ds, ds));
+        }
+
+        if (place)
+            next = ++k < NUM_PULSES ? i + PULSE_DISTANCE : -1;
+
+        if ((i & 7) == 7) {
+            __m128i live = zero;
+
+            for (int v = 0; v < VXA_LANES / 4; v++) {
+                live = _mm_or_si128(live, _mm_andnot_si128(_mm_cmpgt_epi64(err_e[v], bound_v), valid_e[v]));
+                live = _mm_or_si128(live, _mm_andnot_si128(_mm_cmpgt_epi64(err_o[v], bound_v), valid_o[v]));
+            }
+            if (_mm_testz_si128(live, live))
+                break;
+        }
+    }
+
+    for (int v = 0; v < VXA_LANES / 4; v++) {
+        int64_t e[2], o[2];
+
+        _mm_storeu_si128((__m128i *)e, err_e[v]);
+        _mm_storeu_si128((__m128i *)o, err_o[v]);
+        for (int n = 0; n < 4; n++) {
+            const int l = 4 * v + n;
+            g->err[l] = l < g->n ? (double)((n & 1) ? o[n >> 1] : e[n >> 1]) : INFINITY;
+        }
+    }
+}
+
+static void vxa_search_group(const VXASearch *q, VXAGroup *g, double bound)
+{
+    if (av_get_cpu_flags() & AV_CPU_FLAG_SSE42)
+        vxa_search_group_sse42(q, g, bound);
+    else
+        vxa_search_group_c(q, g, bound);
+}
 #else
 #define vxa_search_group vxa_search_group_c
 #endif
