@@ -310,7 +310,7 @@ static int m3gbm_decode(AVCodecContext *avctx, AVFrame *frame,
     for (int y = 0; y < M3_H; y++)
         for (int x = 0; x < M3_W; x++)
             AV_WL16(frame->data[0] + y * frame->linesize[0] + 2 * x, c->cur[y * M3_W + x]);
-    frame->pict_type = (frame->flags & AV_FRAME_FLAG_KEY) ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_P;
+    frame->pict_type = AV_PICTURE_TYPE_P;
     if (pkt->flags & AV_PKT_FLAG_KEY) {
         frame->flags    |= AV_FRAME_FLAG_KEY;
         frame->pict_type = AV_PICTURE_TYPE_I;
