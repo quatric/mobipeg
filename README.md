@@ -85,6 +85,11 @@ A multi-language `.mods` (the international DSi + Internet video carries five st
 languages as one ten-channel FastAudio stream) is exposed as one stereo audio stream per
 language, so `ffprobe` accepts it and `-map 0:a:N` picks a language.
 
+The `.mods` files the Mobiclip Windows tools wrote for PCs and phones (for example the
+640x480 sample on the old mobiclip.com download page) have a different header and chunk
+prefix, `[u16 size][u16 audio blocks]`, with the same MobiClip video and FastAudio inside.
+They are read as well, video and audio. Playback only: there is no encoder for that variant.
+
 The DSP-ADPCM encoder derives its predictor coefficients over the whole
 stream, the same autocorrelation and Levinson refinement Nintendo's own
 DSPADPCM tool uses, so these land around 80 dB SDR. AST's ADPCM is AFC, a
