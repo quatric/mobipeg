@@ -56,7 +56,7 @@ typedef struct MOC3DemuxContext {
     int        fla2_whole;
     int        width, height;
     int        fla2_as_video;
-    int        is_fla;          /* fla2/fla3: Em-Flash movie, not a video bitstream */
+    int        is_fla;          /* fla2/fla3/gvi3: Em-Flash movie, not a video bitstream */
     uint32_t   fla_seed;
     int64_t    fla_size;
     int        fla_raw;
@@ -347,7 +347,10 @@ static int moc3_read_header(AVFormatContext *s)
         return AVERROR_INVALIDDATA;
 
     m->is_vid2 = (tag == MKTAG('v', 'i', 'd', '2') || tag == MKTAG('v', 'i', 'd', '3'));
-    m->is_fla  = (tag == MKTAG('f', 'l', 'a', '2') || tag == MKTAG('f', 'l', 'a', '3')) &&
+    /* gvi3 is the same scrambled SWF body as fla2/fla3 (every sample descrambles
+     * to a clean tag stream), not a video bitstream. */
+    m->is_fla  = (tag == MKTAG('f', 'l', 'a', '2') || tag == MKTAG('f', 'l', 'a', '3') ||
+                  tag == MKTAG('g', 'v', 'i', '3')) &&
                  !m->fla2_as_video;
     m->current_frame = 0;
     m->frame_count = 0;
