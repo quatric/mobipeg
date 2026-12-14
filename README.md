@@ -46,6 +46,7 @@ your computer.
 | MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (with the `mus1` audio at 16000 Hz) | `mocvid3`, `mocmus1` | - |
 | MOC3 `wxs1` | `.mo` | MobiClip clips of the Symbian, Windows Mobile and Palm OS players (with the `mus1` and `mus2` audio) | `mocwxs1`, `mocmus1`, `mocmus2` | - |
 | MOC3 `vxs1` | `.mo` | Symbian phone clips (with the `mus1` audio) | `mocvxs1`, `mocmus1` | - |
+| MOHD (`VX2`) | `.avi` | MobiClip HD, the PC DirectShow codec (AVI fourcc `MOHD`; the licensed, enciphered variant is refused, see `doc/mobiclip_mohd.md`) | `mocvx2` | - |
 | MOC3 `fvhd`, MOA3 | `.mo` | Symbian phone clips and music | - | - (recognised and refused with a reason, see `doc/mobiclip_symbian_players.md`) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
@@ -230,6 +231,10 @@ tags; `vid2` carries MOC5-style chunk headers, `vid3` (the `MOR3` ringtones) is 
 `gvi3` are Em-Flash movies (below). It is decode-only (new files are written
 in the `mo` layout), and `vid2` seeking is not implemented. Its header size is not fixed (64 bytes on MOC2,
 240/284/288/292 on MOC3), so it is read from the header rather than assumed.
+
+MobiClip HD (`MOHD`, internally VX2) is the DS bitstream with slices and a length in front of every frame; it is
+the video of the AVI files of the Windows DirectShow codec `mohd.ax` and is decoded by `mocvx2`
+(`doc/mobiclip_mohd.md`).
 
 The `fla2` / `fla3` / `gvi3` payloads are Em-Flash (Flash 3-5) movies, rendered by the
 `emflash` decoder: shapes, text, buttons, sprites, masks and ActionScript 1;

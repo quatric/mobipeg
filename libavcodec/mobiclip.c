@@ -45,6 +45,7 @@
 
 #define MOBI_RL_VLC_BITS 12
 #define MOBI_MV_VLC_BITS 6
+#define MOBI_MAX_SLICES  256
 
 /* Bytes consumed by the most recently decoded MobiClip video frame.
  * Used by the DS .mods Sx audio demuxer to locate audio data within
@@ -274,6 +275,10 @@ typedef struct MobiClipContext {
     int moflex;
     int mv_set;         /* which of the two motion VLC sets the P frames use */
     int wxs1;           /* the Symbian/Windows Mobile/Palm OS variant, see below */
+    int vx2;            /* the PC "MOHD" (VX2, MobiClip HD) variant, see below */
+    int mb_flags;       /* intra prediction neighbours of the current macroblock:
+                         * bit 0 the macroblocks above, bit 1 the one on the left */
+    int slice_mbs[MOBI_MAX_SLICES];
     int dct_tab_idx;
     int quantizer;
 
@@ -328,7 +333,16 @@ static av_cold int mobiclip_init(AVCodecContext *avctx)
     ff_bswapdsp_init(&s->bdsp);
     s->debug = !!getenv("MOBI_DECDBG");
     s->wxs1  = avctx->codec_id == AV_CODEC_ID_MOCWXS1;
-    s->mv_set = s->wxs1;
+    s->vx2   = avctx->codec_id == AV_CODEC_ID_MOCVX2;
+    if (s->vx2 && avctx->extradata_size == 16) {
+        /* A BITMAPINFOHEADER of 56 bytes marks content of the licensed
+         * (protected) variant: every frame is enciphered, the key comes from
+         * an online authentication. */
+        av_log(avctx, AV_LOG_ERROR, "protected (enciphered) MOHD content is not supported\n");
+        return AVERROR_PATCHWELCOME;
+    }
+    s->mv_set = s->wxs1 || s->vx2;
+    s->moflex = s->vx2;
 
     avctx->pix_fmt = AV_PIX_FMT_YUV420P;
 
@@ -898,8 +912,11 @@ static int predict_intra(AVCodecContext *avctx, AVFrame *frame, int ax, int ay,
             block = frame->data[plane] + ay * frame->linesize[plane] + ax;
             for (int y = 0; y < size; y++) {
                 for (int x = 0; x < size; x++) {
-                    block[x] = (((top[x] + left[0] + ((arr1[x] * (y + 1) +
-                                                       arr2[y] * (x + 1)) >> 2 * shift)) + 1) / 2) & 0xFF;
+                    int val = ((top[x] + left[0] + ((arr1[x] * (y + 1) +
+                                                     arr2[y] * (x + 1)) >> 2 * shift)) + 1) / 2;
+
+                    /* The DS ARM code wraps around, the PC decoder saturates. */
+                    block[x] = s->vx2 ? av_clip_uint8(val) : val & 0xFF;
                 }
                 block += frame->linesize[plane];
                 left  += frame->linesize[plane];
@@ -909,24 +926,28 @@ static int predict_intra(AVCodecContext *avctx, AVFrame *frame, int ax, int ay,
     case 3:
         {
             uint8_t fill;
+            /* A block inside a macroblock always has its neighbours; on the
+             * macroblock's own edge it depends on the frame and, for VX2, on
+             * the slices. */
+            int mbsize = plane ? 8 : 16;
+            int has_left = (ax & (mbsize - 1)) || (s->mb_flags & 2);
+            int has_top  = (ay & (mbsize - 1)) || (s->mb_flags & 1);
 
-            if (ax == 0 && ay == 0) {
+            if (!has_left && !has_top) {
                 fill = 0x80;
-            } else if (ax >= 1 && ay >= 1) {
+            } else if (has_left && has_top) {
                 int left = block_sum(frame->data[plane] + ay * frame->linesize[plane] + ax - 1,
                                      1, size, frame->linesize[plane]);
                 int top  = block_sum(frame->data[plane] + (ay - 1) * frame->linesize[plane] + ax,
                                      size, 1, frame->linesize[plane]);
 
                 fill = ((left + top) * 2 / (2 * size) + 1) / 2;
-            } else if (ax >= 1) {
+            } else if (has_left) {
                 fill = (block_sum(frame->data[plane] + ay * frame->linesize[plane] + ax - 1,
                                   1, size, frame->linesize[plane]) * 2 / size + 1) / 2;
-            } else if (ay >= 1) {
+            } else {
                 fill = (block_sum(frame->data[plane] + (ay - 1) * frame->linesize[plane] + ax,
                                   size, 1, frame->linesize[plane]) * 2 / size + 1) / 2;
-            } else {
-                return -1;
             }
 
             block_fill_simple(frame->data[plane] + ay * frame->linesize[plane] + ax,
@@ -1342,19 +1363,84 @@ static void mobiclip_ycgco_to_rgb24(AVCodecContext *avctx,
     }
 }
 
+/* The VX2 frames list their slices after the frame header: a count (Exp-Golomb)
+ * and for each slice the number of macroblocks (16 bits) and the length of its
+ * data in bits (32 bits, which the decoder has no use for). */
+static int read_slices(AVCodecContext *avctx)
+{
+    MobiClipContext *s = avctx->priv_data;
+    GetBitContext *gb = &s->gb;
+    int nb_mbs = (avctx->width / 16) * (avctx->height / 16);
+    int total = 0, n = get_ue_golomb(gb);
+
+    if (n < 1 || n > MOBI_MAX_SLICES || get_bits_left(gb) < 48 * n)
+        return AVERROR_INVALIDDATA;
+
+    for (int i = 0; i < n; i++) {
+        s->slice_mbs[i] = get_bits(gb, 16);
+        skip_bits_long(gb, 32);
+        total += s->slice_mbs[i];
+    }
+    if (total != nb_mbs) {
+        av_log(avctx, AV_LOG_ERROR, "slices cover %d macroblocks, not %d\n", total, nb_mbs);
+        return AVERROR_INVALIDDATA;
+    }
+    return 0;
+}
+
+/* Where the macroblock at (x, y), number mb in raster order, finds its intra
+ * neighbours.  A slice starts without anything on its left, and the macroblocks
+ * of its first row, plus one, have nothing above them.  Moves on to the next
+ * slice when the current one is used up and returns 1 if there was one. */
+static int mb_neighbours(MobiClipContext *s, int mb, int x, int y, int cols,
+                         int *slice, int *slice_start)
+{
+    int new_slice = 0;
+
+    if (!s->vx2) {
+        s->mb_flags = (y > 0) | (x > 0) << 1;
+        return 0;
+    }
+
+    while (mb - *slice_start >= s->slice_mbs[*slice]) {
+        *slice_start += s->slice_mbs[*slice];
+        (*slice)++;
+        new_slice = 1;
+    }
+    s->mb_flags = (y > 0 && mb - *slice_start >= cols + (*slice != 0)) |
+                  (x > 0 && mb != *slice_start) << 1;
+
+    return new_slice;
+}
+
 static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
                            int *got_frame, AVPacket *pkt)
 {
     MobiClipContext *s = avctx->priv_data;
     GetBitContext *gb = &s->gb;
     AVFrame *frame = s->pic[s->current_pic];
+    const uint8_t *data = pkt->data;
+    int size = pkt->size;
     int ret;
 
-    if (avctx->height/16 * (avctx->width/16) * 2 > 8LL*FFALIGN(pkt->size, 2))
+    if (s->vx2) {
+        /* Every VX2 frame starts with its length in bits, as 32 bits little endian. */
+        if (size < 4)
+            return AVERROR_INVALIDDATA;
+        if (AV_RL32(data) > 8ULL * (size - 4)) {
+            av_log(avctx, AV_LOG_ERROR, "truncated frame: %u bits announced, %d bytes present\n",
+                   AV_RL32(data), size - 4);
+            return AVERROR_INVALIDDATA;
+        }
+        data += 4;
+        size -= 4;
+    }
+
+    if (avctx->height/16 * (avctx->width/16) * 2 > 8LL*FFALIGN(size, 2))
         return AVERROR_INVALIDDATA;
 
     av_fast_padded_malloc(&s->bitstream, &s->bitstream_size,
-                          pkt->size);
+                          size);
     if (!s->bitstream)
         return AVERROR(ENOMEM);
 
@@ -1369,13 +1455,17 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
         frame->height = avctx->height;
         if ((ret = av_frame_get_buffer(frame, 0)) < 0)
             return ret;
+        /* Some intra prediction modes read pixels which are not decoded yet,
+         * start with a defined picture. */
+        for (int i = 0; i < 3; i++)
+            memset(frame->data[i], 0, frame->linesize[i] * AV_CEIL_RSHIFT(frame->height, !!i));
     }
 
     s->bdsp.bswap16_buf((uint16_t *)s->bitstream,
-                        (uint16_t *)pkt->data,
-                        (pkt->size + 1) >> 1);
+                        (uint16_t *)data,
+                        (size + 1) >> 1);
 
-    ret = init_get_bits8(gb, s->bitstream, FFALIGN(pkt->size, 2));
+    ret = init_get_bits8(gb, s->bitstream, FFALIGN(size, 2));
     if (ret < 0)
         return ret;
 
@@ -1391,6 +1481,11 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
         if (s->wxs1) {
             s->moflex = 0;
             s->mv_set = 1;
+        } else if (s->vx2) {
+            /* The same goes for the PC decoder: always the YCbCr picture
+             * and the second set of motion VLCs. */
+            s->moflex = 1;
+            s->mv_set = 1;
         } else {
             s->mv_set = s->moflex;
         }
@@ -1400,11 +1495,22 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
         if (ret < 0)
             return ret;
 
-        for (int y = 0; y < avctx->height; y += 16) {
-            for (int x = 0; x < avctx->width; x += 16) {
-                ret = decode_macroblock(avctx, frame, x, y, get_bits1(gb));
-                if (ret < 0)
-                    return ret;
+        if (s->vx2) {
+            ret = read_slices(avctx);
+            if (ret < 0)
+                return ret;
+        }
+
+        {
+            int mb = 0, slice = 0, slice_start = 0;
+
+            for (int y = 0; y < avctx->height; y += 16) {
+                for (int x = 0; x < avctx->width; x += 16, mb++) {
+                    mb_neighbours(s, mb, x, y, avctx->width / 16, &slice, &slice_start);
+                    ret = decode_macroblock(avctx, frame, x, y, get_bits1(gb));
+                    if (ret < 0)
+                        return ret;
+                }
             }
         }
     } else {
@@ -1423,10 +1529,22 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
             return ret;
         }
 
+        if (s->vx2) {
+            ret = read_slices(avctx);
+            if (ret < 0)
+                return ret;
+        }
+
+        int mb = 0, slice = 0, slice_start = 0;
+
         for (int y = 0; y < avctx->height; y += 16) {
-            for (int x = 0; x < avctx->width; x += 16) {
+            for (int x = 0; x < avctx->width; x += 16, mb++) {
                 int idx;
                 int mb_bit_pos = get_bits_count(gb);
+
+                /* every slice has its own motion vector context */
+                if (mb_neighbours(s, mb, x, y, avctx->width / 16, &slice, &slice_start))
+                    memset(motion, 0, s->motion_size);
 
                 motion[0].x = mid_pred(motion[x / 16 + 1].x, motion[x / 16 + 2].x, motion[x / 16 + 3].x);
                 motion[0].y = mid_pred(motion[x / 16 + 1].y, motion[x / 16 + 2].y, motion[x / 16 + 3].y);
@@ -1461,17 +1579,26 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
 
                     for (int sy = y; sy < y + 16; sy += 8) {
                         for (int sx = x; sx < x + 16; sx += 8) {
-                            if (flags & 1)
-                                add_pframe_coefficients(avctx, frame, sx, sy, 8, 0);
+                            if (flags & 1) {
+                                ret = add_pframe_coefficients(avctx, frame, sx, sy, 8, 0);
+                                if (ret < 0)
+                                    return ret;
+                            }
                             flags >>= 1;
                         }
                     }
 
-                    if (flags & 1)
-                        add_pframe_coefficients(avctx, frame, x >> 1, y >> 1, 8, 1 + !s->moflex);
+                    if (flags & 1) {
+                        ret = add_pframe_coefficients(avctx, frame, x >> 1, y >> 1, 8, 1 + !s->moflex);
+                        if (ret < 0)
+                            return ret;
+                    }
                     flags >>= 1;
-                    if (flags & 1)
-                        add_pframe_coefficients(avctx, frame, x >> 1, y >> 1, 8, 2 - !s->moflex);
+                    if (flags & 1) {
+                        ret = add_pframe_coefficients(avctx, frame, x >> 1, y >> 1, 8, 2 - !s->moflex);
+                        if (ret < 0)
+                            return ret;
+                    }
                 }
             }
         }
@@ -1480,6 +1607,12 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
     /* .mods is YCgCo and is converted to RGB24 here; moflex is plain YCbCr and
      * is handed out as the YUV420P it was decoded into.  s->moflex is a
      * property of the bitstream, so the format settles on the first frame. */
+    /* Frames use exactly the number of bits they announce. */
+    if (s->vx2 && get_bits_count(gb) > AV_RL32(pkt->data)) {
+        av_log(avctx, AV_LOG_ERROR, "frame data used up\n");
+        return AVERROR_INVALIDDATA;
+    }
+
     avctx->pix_fmt = s->moflex ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_RGB24;
 
     if ((ret = ff_get_buffer(avctx, rframe, 0)) < 0)
@@ -1564,6 +1697,20 @@ const FFCodec ff_mocwxs1_decoder = {
     CODEC_LONG_NAME("MobiClip wxs1 (Symbian, Windows Mobile, Palm OS)"),
     .p.type         = AVMEDIA_TYPE_VIDEO,
     .p.id           = AV_CODEC_ID_MOCWXS1,
+    .priv_data_size = sizeof(MobiClipContext),
+    .init           = mobiclip_init,
+    FF_CODEC_DECODE_CB(mobiclip_decode),
+    .flush          = mobiclip_flush,
+    .close          = mobiclip_close,
+    .p.capabilities = AV_CODEC_CAP_DR1,
+    .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
+};
+
+const FFCodec ff_mocvx2_decoder = {
+    .p.name         = "mocvx2",
+    CODEC_LONG_NAME("MobiClip HD (VX2, MOHD)"),
+    .p.type         = AVMEDIA_TYPE_VIDEO,
+    .p.id           = AV_CODEC_ID_MOCVX2,
     .priv_data_size = sizeof(MobiClipContext),
     .init           = mobiclip_init,
     FF_CODEC_DECODE_CB(mobiclip_decode),

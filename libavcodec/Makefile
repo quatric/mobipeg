@@ -581,6 +581,7 @@ OBJS-$(CONFIG_GBAV_DECODER)            += gbav.o
 OBJS-$(CONFIG_M3GBM_DECODER)           += m3gbm.o
 OBJS-$(CONFIG_MOCVID3_DECODER)         += mocvid3.o
 OBJS-$(CONFIG_MOCVXS1_DECODER)         += mocvxs1.o vx.o
+OBJS-$(CONFIG_MOCVX2_DECODER)          += mobiclip.o
 OBJS-$(CONFIG_M3GBS_DECODER)           += m3gbs.o
 OBJS-$(CONFIG_VID2GBA_AUDIO_DECODER)   += vid2gba.o
 OBJS-$(CONFIG_AGV_DECODER)             += agvdec.o
