@@ -2140,6 +2140,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
+        .id        = AV_CODEC_ID_GBAV,
+        .type      = AVMEDIA_TYPE_VIDEO,
+        .name      = "gbav",
+        .long_name = NULL_IF_CONFIG_SMALL("GbaVideo cartridge video"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
         .id        = AV_CODEC_ID_PCM_S16LE,
         .type      = AVMEDIA_TYPE_AUDIO,
         .name      = "pcm_s16le",
