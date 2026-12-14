@@ -598,11 +598,35 @@ static av_cold int fastaudio_encode_init(AVCodecContext *avctx)
     return fastaudio_init(avctx);
 }
 
+/* One channel of one frame.  Each channel carries its own filter history and
+ * synthesis state and writes its own 40 bytes, so the channels are encoded
+ * side by side; the bitstream is the same as encoding them one after the
+ * other. */
+typedef struct FastAudioChannelJob {
+    FastAudioContext *s;
+    int channel;
+    const float *samples;
+    const float *lookahead;   /* NULL when the frame has none */
+    uint8_t *dst;
+} FastAudioChannelJob;
+
+static int fastaudio_encode_channel(AVCodecContext *avctx, void *arg)
+{
+    const FastAudioChannelJob *job = arg;
+
+    fa_encode_subframe(job->s, &job->s->ch[job->channel], job->samples,
+                       job->lookahead, job->dst);
+    return 0;
+}
+
 static int fastaudio_encode_frame(AVCodecContext *avctx, AVPacket *avpkt,
                                   const AVFrame *frame, int *got_packet_ptr)
 {
     FastAudioContext *s = avctx->priv_data;
     const int channels = avctx->ch_layout.nb_channels;
+    const int have = s->lookahead_size == channels * FA_LOOKAHEAD * sizeof(float);
+    float lookahead[2][FA_LOOKAHEAD];
+    FastAudioChannelJob jobs[2];
     int ret;
 
     if (frame->nb_samples != 256) {
@@ -612,14 +636,18 @@ static int fastaudio_encode_frame(AVCodecContext *avctx, AVPacket *avpkt,
     if ((ret = ff_alloc_packet(avctx, avpkt, 40 * channels)) < 0)
         return ret;
     for (int channel = 0; channel < channels; channel++) {
-        const int have = s->lookahead_size == channels * FA_LOOKAHEAD * sizeof(float);
-        float lookahead[FA_LOOKAHEAD];
-
         if (have)
-            memcpy(lookahead, s->lookahead + channel * sizeof(lookahead), sizeof(lookahead));
-        fa_encode_subframe(s, &s->ch[channel], (const float *)frame->extended_data[channel],
-                           have ? lookahead : NULL, avpkt->data + 40 * channel);
+            memcpy(lookahead[channel], s->lookahead + channel * sizeof(lookahead[channel]),
+                   sizeof(lookahead[channel]));
+        jobs[channel] = (FastAudioChannelJob) {
+            .s         = s,
+            .channel   = channel,
+            .samples   = (const float *)frame->extended_data[channel],
+            .lookahead = have ? lookahead[channel] : NULL,
+            .dst       = avpkt->data + 40 * channel,
+        };
     }
+    avctx->execute(avctx, fastaudio_encode_channel, jobs, NULL, channels, sizeof(jobs[0]));
     /* it was for this frame only */
     s->lookahead_size = 0;
 
@@ -679,7 +707,7 @@ const FFCodec ff_fastaudio_encoder = {
     FF_CODEC_ENCODE_CB(fastaudio_encode_frame),
     .close          = fastaudio_close,
     .flush          = fastaudio_flush,
-    .p.capabilities = AV_CODEC_CAP_ENCODER_FLUSH,
+    .p.capabilities = AV_CODEC_CAP_ENCODER_FLUSH | AV_CODEC_CAP_SLICE_THREADS,
     CODEC_SAMPLEFMTS(AV_SAMPLE_FMT_FLTP),
     CODEC_CH_LAYOUTS(AV_CHANNEL_LAYOUT_MONO, AV_CHANNEL_LAYOUT_STEREO),
 };
