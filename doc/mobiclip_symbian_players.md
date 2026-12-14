@@ -29,8 +29,8 @@ test):
 Each video type has its own decoder class in the player (a different constructor for
 `vid2`/`vid3`, for `vxs1` and for `wxs1`). No sample with an `fvhd` tag is in the archive.
 
-`moc3` recognises these tags and `MOR3`/`MOA3`, decodes `vid3` (below) and refuses what it
-cannot decode with a message that says so, instead of passing the payload to the Mobiclip
+`moc3` recognises these tags and `MOR3`/`MOA3`, decodes `vid3` and `wxs1` (below) and refuses
+what it cannot decode with a message that says so, instead of passing the payload to the Mobiclip
 decoder as it once did for `vid3`.
 ## The `vid3` format (decoded)
 `vid3` is read by the `moc3` demuxer and the `mocvid3` decoder (`libavcodec/mocvid3.c`, whose
@@ -101,6 +101,58 @@ build's ELF; a file offset is the address minus 0x10000000 plus 0x7c.
   `mobicrap` folder, the SDK extract or anywhere else on the SSD that was scanned (about 780,000
   files, not the whole disk), and none of the players contain the string.
 
+## The `wxs1` format (decoded)
+
+`wxs1` is read by the `moc3` demuxer and the `mocwxs1` decoder, which is the `mobiclip`
+decoder (`libavcodec/mobiclip.c`) with the tables of the phone players. Three clips are
+known: `Motocross` (a Symbian demo, 176x208, 25 fps, 1197 frames), `autoplay.mo` of the
+Windows Mobile package (240x224, 24 fps, 2104 frames) and `Mobiclip.mo` of the Palm OS package
+(320x304, 25 fps, 2192 frames).
+
+Container (`moc3_read_wxs1_header` in `libavformat/moc3.c` has the layout): nine `u32` at
+offset `hdr_size` (width, height, rate in 8.8 fixed point, frame count, then flags, a trailer
+position, an unknown word, the audio tag `Mus1`/`mus2` and one more word), then one record per
+frame laid out like the `vid3` ones: `size`, two words that are only links between records,
+the frame number, the size of the picture, the picture, and the audio of the frame (about
+60 to 600 bytes, not decoded). The picture is a MobiClip bitstream: 16 bit little endian words
+read most significant bit first, as in the DS clips. Key frames are not only the first
+record: the three clips have 11, 35 and 50 of them, at the scene cuts. The first bit of a
+picture says, and the demuxer reads the records once when it opens a file it can seek in,
+to index them, so that seeking goes back to the key frame before the time asked for.
+
+Codec: the key frames are the DS bitstream unchanged (intra prediction, the same
+transforms and the same two coefficient tables, chosen by the same header bit). The P frames
+differ in one thing, the VLCs that code the macroblock partition and the motion reference:
+they are the second of the two sets in `mobiclip.c` (the one the DS decoder uses when the
+`moflex` bit of the key frame header is set). The header bit itself is never read by the
+ARM code. The planes are YCgCo with the DS order of the chroma planes, so the decoder output is
+RGB24 like the `.mods` one. With the DS tables a skip macroblock (`11`, then `1` for no
+residual) is misread, which is what `test_mocwxs1.py` uses to pin the tables.
+
+How it was found (all static, the ARM code was only ever run as data in an emulator):
+* The clip type is dispatched at 0x1001e46c in the Motocross app (S60 v2, 303 KB), the `wxs1`
+  factory is 0x100303ec and its class has a vtable at 0x10047344; its decode method
+  (0x10030114) keeps the current picture and five references in a ring of six buffers and
+  calls the frame decoder through a stub at 0x1003b8c0.
+* That is a block of hand written ARM code (0x1003b8c0 to 0x10047344: tables, then code).
+  Its first word branches to the frame decoder at 0x1003cfe0, its second is the stride of its
+  buffers, 256. The decoder returns the number of bytes it used (the picture size, or two
+  less when the picture ends in a padding word), which every frame of all three clips agrees
+  with.
+* The block was run in the Unicorn emulator on every picture of the three clips. For the two
+  clips of at most 256 pixels the pictures of the emulated code were compared with the
+  decoder's output pixel by pixel: 1197 and 2104 frames, Y and both chroma planes, no
+  difference. The Palm clip is 320 wide and the code is built for a stride of 256, so it was
+  not compared; its 2192 pictures decode without an error to a clean picture and use every byte.
+* The first thing that looked wrong, P frames that failed after a few macroblocks, was the
+  table set; the emulated code's 6 bit lookup for the macroblock type has the code lengths
+  of the second set.
+
+`vxs1` (the Jetski clip) is a different class, with its own decoder at 0x10023f08 (four
+buffers, three references and a macroblock loop with a median motion predictor, so it looks
+like the VX family). The DS `vx` decoder fails on its first macroblock, so it is another
+variant and stays refused.
+
 ## Licensing, confirmed
 
 The 652 KB S60 v2 player has the strings of an online licence check
@@ -117,9 +169,9 @@ ARM) and the Moore's law whitepaper; neither gives a bitstream.
 
 ## What is left
 
-* The decoders for `vxs1` and `wxs1` exist only as ARM code in `Mobiclip-s60` and the demo
-  apps; the same method as for `vid3` would apply (the constructors are at 0x23474 and
-  0x30468 in the 303 KB build). `vid2` is the same decoder class as `vid3` with a different
+* The decoder for `vxs1` exists only as ARM code in `Mobiclip-s60` and the demo apps; the
+  same method as for `vid3` and `wxs1` would apply (see "The `wxs1` format" for how the
+  decoder was found). `vid2` is the same decoder class as `vid3` with a different
   header; the one `MOC2` sample in the corpus has not been checked against it.
 * The audio of the ringtones (`mus1`, 76 and 116 bytes per picture) is not decoded.
 * `.mopk` files are zip archives: `Folder.mopk` holds `Other.mo`, a header-only MOC5 clip (an RSA

@@ -33,6 +33,7 @@ typedef struct MOC3DemuxContext {
     const AVClass *class;       /* MUST be first: demuxer has a priv_class */
     int        is_vid2;         /* vid2 uses MOC5-style chunks, fla2 is raw bitstream */
     int        is_vid3;         /* vid3: the records of the Symbian ringtone clips */
+    int        is_wxs1;         /* wxs1: the clips of the Symbian, Windows Mobile and Palm OS players */
     int64_t    data_start;      /* offset where video data begins */
     int        current_frame;
     int        frame_count;
@@ -80,13 +81,13 @@ typedef struct MOC3DemuxContext {
  *
  * giving 16 + hdr_size + payload_size == filesize. */
 /* Content types the Symbian players dispatch on besides fla2/gvi3 (Em-Flash)
- * and vid2/vid3 (video): vxs1, wxs1 and fvhd are video codecs, mus1/Mus1 and
+ * and vid2/vid3 (video): vxs1 and fvhd are video codecs, mus1/Mus1 and
  * mus2/Mus2 are music.  Their decoders only exist as ARM code in the players;
  * see doc/mobiclip_symbian_players.md.  They are recognised so that the reason
  * for refusing them can be given. */
 static int moc3_unsupported_tag(uint32_t tag)
 {
-    return tag == MKTAG('v', 'x', 's', '1') || tag == MKTAG('w', 'x', 's', '1') ||
+    return tag == MKTAG('v', 'x', 's', '1') ||
            tag == MKTAG('f', 'v', 'h', 'd') || tag == MKTAG('m', 'u', 's', '1') ||
            tag == MKTAG('M', 'u', 's', '1') || tag == MKTAG('m', 'u', 's', '2') ||
            tag == MKTAG('M', 'u', 's', '2');
@@ -109,7 +110,8 @@ static int moc3_probe(const AVProbeData *p)
      * same parser, so the version digit does not change the layout. */
     if (tag != MKTAG('f', 'l', 'a', '2') && tag != MKTAG('f', 'l', 'a', '3') &&
         tag != MKTAG('v', 'i', 'd', '2') && tag != MKTAG('v', 'i', 'd', '3') &&
-        tag != MKTAG('g', 'v', 'i', '3') && !moc3_unsupported_tag(tag))
+        tag != MKTAG('g', 'v', 'i', '3') && tag != MKTAG('w', 'x', 's', '1') &&
+        !moc3_unsupported_tag(tag))
         return 0;
 
     hdr_size = AV_RL32(p->buf + 4);
@@ -419,6 +421,125 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
     return ret;
 }
 
+/*
+ * wxs1 clips hold the MobiClip video of the Symbian, Windows Mobile and Palm OS
+ * players.  The header region ends like the vid3 one, with nine LE32 words:
+ *
+ *   0   width         (a multiple of 16)
+ *   4   height        (a multiple of 16)
+ *   8   frame rate    8.8 fixed point
+ *   12  number of frames
+ *   16  flags (1, or 0x8501 in the Symbian clips)
+ *   20  the file size minus 292 or so, where a trailer starts
+ *   24  a word of unknown meaning
+ *   28  the tag of the audio, "Mus1" or "mus2" (not decoded here)
+ *   32  a word of unknown meaning
+ *
+ * followed by one record per frame, laid out like the vid3 ones:
+ *
+ *   0   size       LE32, of the rest of the record
+ *   4   two LE32, minus the size of the record before and a distance that falls
+ *       by that size from record to record (the first one has 0 and the distance)
+ *   12  frame number
+ *   16  size of the picture, LE32
+ *   20  the picture, a MobiClip bitstream, then the audio
+ *
+ * and finally a record whose size is 0.  The pictures are the bitstream of the
+ * mobiclip decoder (see mocwxs1 in libavcodec/mobiclip.c for the differences).
+ * The key frames are not only the first one: the clips have them every few seconds, and
+ * the header reads the records once to index them for seeking.
+ */
+static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr_size)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    uint32_t w, h, rate, frames;
+
+    if (avio_seek(pb, hdr_size, SEEK_SET) < 0)
+        return AVERROR_INVALIDDATA;
+    w      = avio_rl32(pb);
+    h      = avio_rl32(pb);
+    rate   = avio_rl32(pb);
+    frames = avio_rl32(pb);
+    if (avio_feof(pb) || !w || w > 2048 || (w & 15) || !h || h > 2048 || (h & 15) ||
+        !rate || rate > 255 << 8 || !frames || frames > (1 << 24)) {
+        av_log(s, AV_LOG_ERROR, "invalid wxs1 header (%ux%u, rate %u/256, %u frames)\n",
+               w, h, rate, frames);
+        return AVERROR_INVALIDDATA;
+    }
+
+    m->is_wxs1        = 1;
+    m->frame_count    = frames;
+    m->data_start     = hdr_size + 36;
+    m->next_chunk_pos = m->data_start;
+    vst->codecpar->codec_id = AV_CODEC_ID_MOCWXS1;
+    vst->codecpar->width    = w;
+    vst->codecpar->height   = h;
+    vst->nb_frames          = frames;
+    avpriv_set_pts_info(vst, 64, 256, rate);
+    vst->duration           = frames;
+
+    /* The records are not indexed, so walk them once to find the key frames:
+     * the first bit of a picture says (the 16 bit words are little endian). */
+    if (pb->seekable & AVIO_SEEKABLE_NORMAL) {
+        int64_t pos = m->data_start;
+
+        for (uint32_t i = 0; i < frames; i++) {
+            uint32_t size, frame, cs;
+            uint8_t first[2];
+
+            if (avio_seek(pb, pos, SEEK_SET) < 0)
+                break;
+            size = avio_rl32(pb);
+            avio_skip(pb, 8);
+            frame = avio_rl32(pb);
+            cs    = avio_rl32(pb);
+            if (avio_read(pb, first, 2) != 2 || size < 4 || frame != i || cs < 2 || cs > size - 4)
+                break;
+            if (first[1] & 0x80)
+                av_add_index_entry(vst, pos, i, 0, 0, AVINDEX_KEYFRAME);
+            pos += 16 + (int64_t)size;
+        }
+        if (avio_seek(pb, m->data_start, SEEK_SET) < 0)
+            return AVERROR_INVALIDDATA;
+    }
+    return 0;
+}
+
+static int moc3_read_wxs1_packet(AVFormatContext *s, AVPacket *pkt)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    int64_t pos = m->next_chunk_pos;
+    uint32_t size, frame, cs;
+    int ret;
+
+    if (m->current_frame >= m->frame_count || avio_seek(pb, pos, SEEK_SET) < 0)
+        return AVERROR_EOF;
+    size = avio_rl32(pb);
+    avio_skip(pb, 8);
+    frame = avio_rl32(pb);
+    cs    = avio_rl32(pb);
+    if (avio_feof(pb) || !size)
+        return AVERROR_EOF;
+    if (size < 4 || !cs || cs > size - 4 || frame != m->current_frame)
+        return AVERROR_INVALIDDATA;
+
+    ret = av_get_packet(pb, pkt, cs);
+    if (ret < 0)
+        return ret;
+    pkt->stream_index = 0;
+    pkt->pts = pkt->dts = m->current_frame;
+    pkt->duration = 1;
+    /* the first bit of the picture, the 16 bit words are little endian */
+    if (pkt->size >= 2 && (pkt->data[1] & 0x80))
+        pkt->flags |= AV_PKT_FLAG_KEY;
+    pkt->pos = pos;
+    m->current_frame++;
+    m->next_chunk_pos = pos + 16 + (int64_t)size;
+    return ret;
+}
+
 static int moc3_read_header(AVFormatContext *s)
 {
     MOC3DemuxContext *m = s->priv_data;
@@ -468,6 +589,8 @@ static int moc3_read_header(AVFormatContext *s)
 
     if (tag == MKTAG('v', 'i', 'd', '3'))
         return moc3_read_vid3_header(s, vst, hdr_size);
+    if (tag == MKTAG('w', 'x', 's', '1'))
+        return moc3_read_wxs1_header(s, vst, hdr_size);
 
     /* field1 (8/10/14), then the hdr_size-byte header region.  Most of that
      * region is a constant licence blob (byte-identical across files); only its
@@ -570,6 +693,8 @@ static int moc3_read_packet(AVFormatContext *s, AVPacket *pkt)
 
     if (m->is_vid3)
         return moc3_read_vid3_packet(s, pkt);
+    if (m->is_wxs1)
+        return moc3_read_wxs1_packet(s, pkt);
 
     if (m->is_vid2) {
         /* vid2: MOC5-style chunks with chunk_size/video_size */
@@ -707,6 +832,26 @@ static int moc3_read_seek(AVFormatContext *s, int stream_index, int64_t timestam
 {
     MOC3DemuxContext *m = s->priv_data;
 
+    if (m->is_wxs1) {
+        /* back to the key frame at or before the timestamp, from the index made in
+         * the header; the first frame is always one */
+        AVStream *st = s->streams[0];
+        const AVIndexEntry *e = NULL;
+        int idx = av_index_search_timestamp(st, timestamp, flags | AVSEEK_FLAG_BACKWARD);
+
+        if (idx >= 0)
+            e = avformat_index_get_entry(st, idx);
+        if (e) {
+            m->current_frame  = e->timestamp;
+            m->next_chunk_pos = e->pos;
+        } else if (timestamp <= 0 || !avformat_index_get_entries_count(st)) {
+            m->current_frame  = 0;
+            m->next_chunk_pos = m->data_start;
+        } else {
+            return AVERROR(EINVAL);
+        }
+        return 0;
+    }
     if (m->is_vid3) {
         /* the records are not indexed: only a rewind is possible */
         if (timestamp > 0)
