@@ -148,6 +148,19 @@ How it was found (all static, the ARM code was only ever run as data in an emula
   table set; the emulated code's 6 bit lookup for the macroblock type has the code lengths
   of the second set.
 
+## Orientation of the 176x208 clips
+
+The decoded pictures of `Motocross` (`wxs1`) and `Jetski` (`vxs1`), 176x208, are on their
+side: the text and the logo burnt into the film read from the bottom up. The ringtones cut from
+the same films (`vid3`, 176x160) and the clips for landscape screens (`Treo700`, `Treo650`)
+are upright, so these two were made turned a quarter turn anticlockwise, presumably to
+fill a portrait screen. The pixels are exactly the ones the player's code makes (checked above),
+so the demuxer leaves them alone and gives every `wxs1` and `vxs1` clip that is taller than wide a
+display rotation of a quarter turn clockwise; `ffmpeg` and other players that read it show the clip
+upright, and `-noautorotate` gives the stored pixels. Whether the Symbian player itself turns the
+picture, or expects the phone to be held sideways, was not found in its code; the rule is
+by shape, from these two clips.
+
 ## The `vxs1` format (decoded)
 
 `vxs1` is read by the `moc3` demuxer and the `mocvxs1` decoder. The one clip in the

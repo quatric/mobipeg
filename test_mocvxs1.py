@@ -107,6 +107,21 @@ class Vxs1(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, full.stdout[frame * fs:], frame)
 
+    def rotation(self, w, h):
+        d, p = write(make_file(w, h, PICTURES))
+        with d:
+            r = subprocess.run([FFPROBE, "-v", "error", "-show_entries", "stream_side_data=rotation",
+                                "-of", "default=nw=1", p], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_portrait_clips_are_marked_as_turned_a_quarter(self):
+        # the 176x208 clips of the phone players hold the film on its side; the pixels
+        # are not touched, the display rotation says how to turn them upright
+        self.assertEqual(self.rotation(16, 32), "rotation=90")
+        self.assertEqual(self.rotation(16, 16), "")
+        self.assertEqual(self.rotation(32, 16), "")
+
     def test_bad_header_is_refused(self):
         for kw, text in ((dict(w=0, h=16), b"invalid vxs1 header"),
                          (dict(w=17, h=16), b"invalid vxs1 header"),
@@ -151,8 +166,8 @@ class Vxs1(unittest.TestCase):
         p = os.environ.get("VXS1_JETSKI")
         if not p or not os.path.exists(p):
             self.skipTest("VXS1_JETSKI not set")
-        r = subprocess.run([FFMPEG, "-v", "error", "-i", p, "-map", "0:v:0", "-fps_mode",
-                            "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        r = subprocess.run([FFMPEG, "-v", "error", "-noautorotate", "-i", p, "-map", "0:v:0",
+                            "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                            capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(r.stdout), 176 * 208 * 3 * 1014)

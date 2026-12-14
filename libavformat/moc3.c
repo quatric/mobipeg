@@ -19,6 +19,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include "libavutil/display.h"
 #include "libavutil/intreadwrite.h"
 #include "libavutil/opt.h"
 #include "libavutil/avassert.h"
@@ -503,6 +504,21 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
     vst->nb_frames          = frames;
     avpriv_set_pts_info(vst, 64, 256, rate);
     vst->duration           = frames;
+
+    /* The clips made for the portrait screens (176x208) hold a landscape film turned a
+     * quarter turn anticlockwise: text and the logo burnt into the picture read from the
+     * bottom up, where the ringtones cut from the same films (vid3, 176x160) and the
+     * clips for landscape screens are upright.  The pixels are what the player's code
+     * makes, so say how to turn them back and leave them alone. */
+    if (h > w) {
+        AVPacketSideData *sd = av_packet_side_data_new(&vst->codecpar->coded_side_data,
+                                                       &vst->codecpar->nb_coded_side_data,
+                                                       AV_PKT_DATA_DISPLAYMATRIX,
+                                                       9 * sizeof(int32_t), 0);
+        if (!sd)
+            return AVERROR(ENOMEM);
+        av_display_rotation_set((int32_t *)sd->data, -90);
+    }
 
     /* The records are not indexed, so walk them once to find the key frames:
      * the first bit of a picture says (the 16 bit words are little endian). */
