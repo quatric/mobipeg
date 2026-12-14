@@ -209,14 +209,13 @@ python3 encode.py flipnote3d pcm input.mp4 --flipnote-key kwz_key.der
 
 MOC2 and MOC3 are the two MobiClip container generations that predate the
 `.mo` layout the `mo` demuxer reads, and use the same `.mo` extension. The
-`moc3` demuxer covers the `fla2`, `gvi3` and `vid2` payload tags; `vid2`
-carries MOC5-style chunk headers, while `fla2` and `gvi3` are a raw
-bitstream whose frame boundaries are recovered by scanning. It is
-decode-only (new files are written in the `mo` layout), and `vid2` seeking
-is not implemented. Its header size is not fixed (64 bytes on MOC2,
+`moc3` demuxer covers the `fla2`, `fla3`, `gvi3`, `vid2` and `vid3` payload
+tags; `vid2`/`vid3` carry MOC5-style chunk headers, while `fla2`, `fla3` and
+`gvi3` are Em-Flash movies (below). It is decode-only (new files are written
+in the `mo` layout), and `vid2` seeking is not implemented. Its header size is not fixed (64 bytes on MOC2,
 240/284/288/292 on MOC3), so it is read from the header rather than assumed.
 
-The `fla2` / `fla3` payloads are Em-Flash (Flash 3-5) movies, rendered by the
+The `fla2` / `fla3` / `gvi3` payloads are Em-Flash (Flash 3-5) movies, rendered by the
 `emflash` decoder: shapes, text, buttons, sprites, masks and ActionScript 1;
 `-autoclick 2` presses on-screen buttons so games get past their menus,
 `-fla_frames N` sets the length, `-video_width`/`-video_height` render at any
