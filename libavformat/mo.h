@@ -25,9 +25,9 @@
  * it too. Their firmware updates (.upf files from Brother's support site) carry
  * the Mobiclip player in the ARM program and the on-screen instruction movies as
  * plain, silent MOC5 files (304x400 and 800x480, no licence wrapper) inside the
- * XD_*.DAT resource archives. One such update (pr655V460bro_Web.upf, for the
- * Brother 655 series) is offered at
- * https://support.brother.com/g/b/downloadhowto.aspx?c=us&lang=en&prod=hf_655eus&os=64&dlid=dlfh102155_000&flang=91&type3=191
+ * XD_*.DAT resource archives. The firmware updates (for example
+ * pr655V460bro_Web.upf) are downloaded from the product pages, such as
+ * https://support.brother.com/g/b/producttop.aspx?c=us&lang=en&prod=hf_655eus
  */
 #define MO_TAG MKTAG('M', 'O', 'C', '5')
 
