@@ -20,6 +20,13 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+/*
+ * MOC5 is not only a Nintendo format: Brother embroidery and sewing machines play
+ * it too. Their firmware updates (.upf files from Brother's support site) carry
+ * the Mobiclip player in the ARM program and the on-screen instruction movies as
+ * plain, silent MOC5 files (304x400 and 800x480, no licence wrapper) inside the
+ * XD_*.DAT resource archives.
+ */
 #define MO_TAG MKTAG('M', 'O', 'C', '5')
 
 #define FORMAT_MARKER(a,b) ((a) | ((b) << 8))
