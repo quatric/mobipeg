@@ -36,6 +36,12 @@ typedef struct MOC3DemuxContext {
     int        is_vid3;         /* vid3: the records of the Symbian ringtone clips */
     int        is_vxs1;         /* vxs1: the VX (GBA Video) frames of the Symbian players */
     int        is_wxs1;         /* wxs1: the clips of the Symbian, Windows Mobile and Palm OS players */
+    int        mus_channels;    /* wxs1, vxs1: channels of the mus1 audio, 0 if none is decoded */
+    int        audio_pending;   /* wxs1, vxs1: the audio of the record just read is next */
+    int64_t    audio_pos;       /* where it starts (its size word) */
+    int64_t    audio_end;       /* and where the record ends */
+    int64_t   *key_audio;       /* the audio sample each indexed key frame starts at */
+    int        nb_key_audio;
     int64_t    data_start;      /* offset where video data begins */
     int        current_frame;
     int        frame_count;
@@ -459,12 +465,23 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
  * picture says whether it is a key frame, so only the first is flagged and a seek
  * goes back to the start.
  */
+/* the samples per channel of an audio chunk of mus1 blocks: 40 bytes make 256 samples
+ * of one channel, and a stereo chunk has the blocks of the channels in turn */
+static int moc3_mus1_samples(uint32_t len, int channels)
+{
+    uint32_t blocks = len / 40;
+
+    if (len % 40 || blocks % channels)
+        return 0;
+    return blocks / channels * 256;
+}
+
 static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr_size,
                                  int vxs1)
 {
     MOC3DemuxContext *m = s->priv_data;
     AVIOContext *pb = s->pb;
-    uint32_t w, h, rate, frames;
+    uint32_t w, h, rate, frames, tag;
 
     if (avio_seek(pb, hdr_size, SEEK_SET) < 0)
         return AVERROR_INVALIDDATA;
@@ -481,6 +498,9 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
 
     m->is_wxs1        = !vxs1;
     m->is_vxs1        = vxs1;
+    m->mus_channels   = 0;
+    m->audio_pending  = 0;
+    m->audio_pts      = 0;
     m->frame_count    = frames;
     m->data_start     = hdr_size + (vxs1 ? 40 : 36);
     m->next_chunk_pos = m->data_start;
@@ -498,6 +518,24 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
         if ((ret = ff_alloc_extradata(vst->codecpar, 4)) < 0)
             return ret;
         AV_WL32(vst->codecpar->extradata, quant);
+    } else {
+        avio_skip(pb, 12);
+    }
+    tag = avio_rl32(pb);
+    if (avio_feof(pb))
+        return AVERROR_INVALIDDATA;
+    if (tag == MKTAG('m', 'u', 's', '1') || tag == MKTAG('M', 'u', 's', '1')) {
+        AVStream *ast = avformat_new_stream(s, NULL);
+
+        if (!ast)
+            return AVERROR(ENOMEM);
+        m->mus_channels = tag == MKTAG('M', 'u', 's', '1') ? 2 : 1;
+        ast->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
+        ast->codecpar->codec_id    = AV_CODEC_ID_MOCMUS1;
+        ast->codecpar->sample_rate = 44100;
+        av_channel_layout_default(&ast->codecpar->ch_layout, m->mus_channels);
+        avpriv_set_pts_info(ast, 64, 1, 44100);
+        ast->start_time = 0;
     }
     vst->codecpar->width    = w;
     vst->codecpar->height   = h;
@@ -523,9 +561,14 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
     /* The records are not indexed, so walk them once to find the key frames:
      * the first bit of a picture says (the 16 bit words are little endian). */
     if (vxs1) {
+        int64_t zero = 0;
+
         av_add_index_entry(vst, m->data_start, 0, 0, 0, AVINDEX_KEYFRAME);
+        if (!av_dynarray2_add((void **)&m->key_audio, &m->nb_key_audio, sizeof(zero),
+                              (const uint8_t *)&zero))
+            return AVERROR(ENOMEM);
     } else if (pb->seekable & AVIO_SEEKABLE_NORMAL) {
-        int64_t pos = m->data_start;
+        int64_t pos = m->data_start, samples = 0;
 
         for (uint32_t i = 0; i < frames; i++) {
             uint32_t size, frame, cs;
@@ -539,8 +582,21 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
             cs    = avio_rl32(pb);
             if (avio_read(pb, first, 2) != 2 || size < 4 || frame != i || cs < 2 || cs > size - 4)
                 break;
-            if (first[1] & 0x80)
-                av_add_index_entry(vst, pos, i, 0, 0, AVINDEX_KEYFRAME);
+            if (first[1] & 0x80) {
+                if (av_add_index_entry(vst, pos, i, 0, 0, AVINDEX_KEYFRAME) < 0 ||
+                    !av_dynarray2_add((void **)&m->key_audio, &m->nb_key_audio, sizeof(samples),
+                                      (const uint8_t *)&samples))
+                    return AVERROR(ENOMEM);
+            }
+            if (m->mus_channels && size - 4 - cs >= 4) {
+                uint32_t len;
+
+                if (avio_seek(pb, pos + 20 + cs, SEEK_SET) < 0)
+                    break;
+                len = avio_rl32(pb);
+                if (len <= size - 8 - cs)
+                    samples += moc3_mus1_samples(len, m->mus_channels);
+            }
             pos += 16 + (int64_t)size;
         }
         if (avio_seek(pb, m->data_start, SEEK_SET) < 0)
@@ -556,6 +612,31 @@ static int moc3_read_wxs1_packet(AVFormatContext *s, AVPacket *pkt)
     int64_t pos = m->next_chunk_pos;
     uint32_t size, frame, cs;
     int ret;
+
+    if (m->audio_pending) {
+        /* the audio of the record whose picture was just returned */
+        uint32_t len;
+        int samples;
+
+        m->audio_pending = 0;
+        if (avio_seek(pb, m->audio_pos, SEEK_SET) < 0)
+            return AVERROR_EOF;
+        len = avio_rl32(pb);
+        samples = m->audio_end - m->audio_pos >= 4 && len <= m->audio_end - m->audio_pos - 4 ?
+                  moc3_mus1_samples(len, m->mus_channels) : 0;
+        if (samples) {
+            if ((ret = av_get_packet(pb, pkt, len)) < 0)
+                return ret;
+            pkt->stream_index = 1;
+            pkt->pts = pkt->dts = m->audio_pts;
+            pkt->duration = samples;
+            pkt->flags |= AV_PKT_FLAG_KEY;
+            pkt->pos = m->audio_pos;
+            m->audio_pts += samples;
+            return ret;
+        }
+        pos = m->next_chunk_pos;
+    }
 
     if (m->current_frame >= m->frame_count || avio_seek(pb, pos, SEEK_SET) < 0)
         return AVERROR_EOF;
@@ -580,6 +661,11 @@ static int moc3_read_wxs1_packet(AVFormatContext *s, AVPacket *pkt)
     pkt->pos = pos;
     m->current_frame++;
     m->next_chunk_pos = pos + 16 + (int64_t)size;
+    if (m->mus_channels) {
+        m->audio_pending = 1;
+        m->audio_pos     = pos + 20 + cs;
+        m->audio_end     = m->next_chunk_pos;
+    }
     return ret;
 }
 
@@ -880,16 +966,23 @@ static int moc3_read_seek(AVFormatContext *s, int stream_index, int64_t timestam
          * the header; the first frame is always one */
         AVStream *st = s->streams[0];
         const AVIndexEntry *e = NULL;
-        int idx = av_index_search_timestamp(st, timestamp, flags | AVSEEK_FLAG_BACKWARD);
+        int idx;
+
+        if (stream_index > 0 && stream_index < s->nb_streams)
+            timestamp = av_rescale_q(timestamp, s->streams[stream_index]->time_base, st->time_base);
+        idx = av_index_search_timestamp(st, timestamp, flags | AVSEEK_FLAG_BACKWARD);
 
         if (idx >= 0)
             e = avformat_index_get_entry(st, idx);
+        m->audio_pending = 0;
         if (e) {
             m->current_frame  = e->timestamp;
             m->next_chunk_pos = e->pos;
+            m->audio_pts      = idx < m->nb_key_audio ? m->key_audio[idx] : 0;
         } else if (timestamp <= 0 || !avformat_index_get_entries_count(st)) {
             m->current_frame  = 0;
             m->next_chunk_pos = m->data_start;
+            m->audio_pts      = 0;
         } else {
             return AVERROR(EINVAL);
         }
@@ -930,6 +1023,7 @@ static int moc3_read_close(AVFormatContext *s)
 {
     MOC3DemuxContext *m = s->priv_data;
     av_free(m->frame_offsets);
+    av_freep(&m->key_audio);
     av_buffer_unref(&m->fla_swf);
     return 0;
 }

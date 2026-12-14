@@ -3855,6 +3855,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
+        .id        = AV_CODEC_ID_MOCMUS1,
+        .type      = AVMEDIA_TYPE_AUDIO,
+        .name      = "mocmus1",
+        .long_name = NULL_IF_CONFIG_SMALL("MobiClip mus1"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
         .id        = AV_CODEC_ID_DVD_SUBTITLE,
         .type      = AVMEDIA_TYPE_SUBTITLE,
         .name      = "dvd_subtitle",

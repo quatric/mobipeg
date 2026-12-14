@@ -113,8 +113,8 @@ Container (`moc3_read_wxs1_header` in `libavformat/moc3.c` has the layout): nine
 offset `hdr_size` (width, height, rate in 8.8 fixed point, frame count, then flags, a trailer
 position, an unknown word, the audio tag `Mus1`/`mus2` and one more word), then one record per
 frame laid out like the `vid3` ones: `size`, two words that are only links between records,
-the frame number, the size of the picture, the picture, and the audio of the frame (about
-60 to 600 bytes, not decoded). The picture is a MobiClip bitstream: 16 bit little endian words
+the frame number, the size of the picture, the picture, and the audio of the frame (a 32 bit
+length and that many bytes, 60 to 600 of them; see "The mus1 audio"). The picture is a MobiClip bitstream: 16 bit little endian words
 read most significant bit first, as in the DS clips. Key frames are not only the first
 record: the three clips have 11, 35 and 50 of them, at the scene cuts. The first bit of a
 picture says, and the demuxer reads the records once when it opens a file it can seek in,
@@ -205,11 +205,30 @@ The 94 distinct PDFs are datasheets and press releases. The only technical state
 FastVideo sheet (no DCT, wavelets or fractals, a 25 KB decoder, 30 fps at 240x160 on a 17 MHz
 ARM) and the Moore's law whitepaper; neither gives a bitstream.
 
+## The mus1 audio
+
+The Jetski clip (`vxs1`) is tagged `mus1`, mono, and Motocross (`wxs1`) `Mus1`, stereo; the
+capital letter makes the player create two `mus1` decoders and feed them the blocks of one chunk in
+turn, left, right, left, and so on. It is a 44100 Hz speech-style codec (CELP-like: a lattice
+filter driven by sparse pulses), 40 bytes for 256 samples, about 6.9 blocks per picture (the
+chunks are 7 or 6 blocks, 280 or 240 bytes, per channel). Every bit pattern is a valid block.
+`libavcodec/mocmus1.c` decodes it as the `mocmus1` codec and the `moc3` demuxer makes the
+audio stream; the comment at the top of the decoder describes the fields. The decoder is bit
+exact against the player's own ARM routine (`FUN_10038c04` of the Symbian player, run under an
+emulator) on all the blocks of both clips, 6983 and 16498 of them, including the filter
+state running from block to block. The tables (`libavcodec/mocmus1_data.h`) are the
+player's, read from its image.
+
+The demuxer needs the sizes to add up: the audio of a record is its 32 bit length and that many
+bytes, which must be a whole number of blocks (of block pairs for `Mus1`), else the record has no
+audio. Audio timestamps count samples; seeking goes to the key frame and the audio starts at the
+sample the records before it add up to (found by the same pass that indexes the key frames).
+
 ## What is left
 
 * `vid2` is the same decoder class as `vid3` with a different header; the one `MOC2` sample
   in the corpus has not been checked against it. `fvhd` has no sample.
-* The audio of `vxs1` and `wxs1` clips (`mus1`, `mus2`) is not decoded either.
+* The audio of `vxs1` and `wxs1` clips tagged `mus2` (the Windows Mobile and Palm OS clips) is not decoded.
 * The audio of the ringtones (`mus1`, 76 and 116 bytes per picture) is not decoded.
 * `.mopk` files are zip archives: `Folder.mopk` holds `Other.mo`, a header-only MOC5 clip (an RSA
   `pc` signature, a `TH` record, `cc` captions and `HE`, with no frames) that names a folder in
