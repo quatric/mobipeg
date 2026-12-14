@@ -180,35 +180,29 @@ static void mods_ima_encode(const int16_t *src, int stride, int n, int valid,
                             uint8_t *out, int *predp, int *idxp)
 {
     int pred = *predp, idx = *idxp;
-    for (int i = 0; i < n; i++) {
-        int s = (i < valid) ? src[i * stride] : 0;
-        int step = mods_ima_step[idx];
-        int diff = s - pred, nib = 0, d, delta;
-        if (diff < 0) { nib = 8; diff = -diff; }
-        if (diff >= step)        { nib |= 4; diff -= step; }
-        if (diff >= (step >> 1)) { nib |= 2; diff -= step >> 1; }
-        if (diff >= (step >> 2)) { nib |= 1; }
-        /* Reconstruct EXACTLY as the DS Mobiclip IMA decoder does: PER-TERM
-         * accumulation (d = step>>3, then += step / step>>1 / step>>2 per bit),
-         * NOT the single-shift ((2*delta+1)*step)>>3. Proven by decoding retail
-         * stupi-test1-adpcm.mods at its (verified-correct) audio offsets: single
-         * shift drifts (R-channel MAE ~4544, growing over the clip = the "crusty,
-         * right louder than left" hardware symptom), per-term matches (MAE ~63).
-         * The two differ only by per-sample rounding (sum-of-floors vs floor-of-
-         * sum) but the error accumulates across the continuous stream. */
-        delta = nib & 7;
-        d = step >> 3;
-        if (nib & 4) d += step;
-        if (nib & 2) d += step >> 1;
-        if (nib & 1) d += step >> 2;
-        pred = (nib & 8) ? pred - d : pred + d;
-        if (pred > 32767)  pred = 32767;
-        if (pred < -32768) pred = -32768;
-        idx += mods_ima_idx[nib];
-        if (idx < 0)  idx = 0;
-        if (idx > 88) idx = 88;
-        if ((i & 1) == 0) out[i >> 1]  = nib;
-        else              out[i >> 1] |= nib << 4;
+    for (int i = 0; i < n; i += 2) {
+        uint8_t packed = 0;
+        for (int k = 0; k < 2; k++) {
+            int pos = i + k;
+            int s = (pos < valid) ? src[pos * stride] : 0;
+            int step = mods_ima_step[idx];
+            int diff = s - pred, nib = 0, d;
+            if (diff < 0) { nib = 8; diff = -diff; }
+            if (diff >= step)        { nib |= 4; diff -= step; }
+            if (diff >= (step >> 1)) { nib |= 2; diff -= step >> 1; }
+            if (diff >= (step >> 2)) { nib |= 1; }
+            /* Reconstruct EXACTLY as the DS Mobiclip IMA decoder does: PER-TERM
+             * accumulation (d = step>>3, then += step / step>>1 / step>>2 per bit). */
+            d = step >> 3;
+            if (nib & 4) d += step;
+            if (nib & 2) d += step >> 1;
+            if (nib & 1) d += step >> 2;
+            pred = (nib & 8) ? pred - d : pred + d;
+            pred = av_clip_int16(pred);
+            idx = av_clip(idx + mods_ima_idx[nib], 0, 88);
+            packed |= (uint8_t)(nib << (k * 4));
+        }
+        out[i >> 1] = packed;
     }
     *predp = pred;
     *idxp  = idx;

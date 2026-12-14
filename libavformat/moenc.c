@@ -248,6 +248,7 @@ typedef struct MoAdpcmChannel {
 typedef struct MoTrackContext {
     int channels;
     int16_t *pcm_buf;
+    int pcm_pos;
     int pcm_samples;
     int pcm_capacity;
     int adpcm_target_acc;
@@ -302,6 +303,7 @@ typedef struct MoMuxContext {
     int adpcm_mode;            /* 1 if repacking PCM into Wii ADPCM blocks */
     int channels;              /* set on first packet */
     int16_t *pcm_buf;          /* interleaved s16 samples */
+    int pcm_pos;               /* read offset in sample-frames */
     int pcm_samples;           /* sample frames (per channel) currently buffered */
     int pcm_capacity;          /* sample-frame capacity of pcm_buf */
     int samples_per_chunk_base;
@@ -341,9 +343,26 @@ typedef struct MoMuxContext {
     int             draining;
 } MoMuxContext;
 
+static inline void consume_pcm(MoMuxContext *mo, int n)
+{
+    if (n >= mo->pcm_samples) {
+        mo->pcm_samples = 0;
+        mo->pcm_pos = 0;
+    } else {
+        mo->pcm_pos += n;
+        mo->pcm_samples -= n;
+    }
+}
+
 static int append_pcm(MoMuxContext *mo, const int16_t *data, int sample_frames)
 {
-    int needed = mo->pcm_samples + sample_frames;
+    if (mo->pcm_pos > 0 && mo->pcm_pos + mo->pcm_samples + sample_frames > mo->pcm_capacity) {
+        if (mo->pcm_samples > 0)
+            memmove(mo->pcm_buf, mo->pcm_buf + mo->pcm_pos * mo->channels,
+                    (size_t)mo->pcm_samples * mo->channels * sizeof(int16_t));
+        mo->pcm_pos = 0;
+    }
+    int needed = mo->pcm_pos + mo->pcm_samples + sample_frames;
     if (needed > mo->pcm_capacity) {
         int new_cap = mo->pcm_capacity ? mo->pcm_capacity * 2 : 4096;
         while (new_cap < needed) new_cap *= 2;
@@ -354,7 +373,7 @@ static int append_pcm(MoMuxContext *mo, const int16_t *data, int sample_frames)
         mo->pcm_buf = nb;
         mo->pcm_capacity = new_cap;
     }
-    memcpy(mo->pcm_buf + mo->pcm_samples * mo->channels, data,
+    memcpy(mo->pcm_buf + (mo->pcm_pos + mo->pcm_samples) * mo->channels, data,
            (size_t)sample_frames * mo->channels * sizeof(int16_t));
     mo->pcm_samples += sample_frames;
     return 0;
@@ -417,13 +436,14 @@ static int encode_adpcm_blocks_track(MoTrackContext *tr, uint8_t *out, int subfr
             out[written++] = (c->predictor >> 8) & 0xFF;
 
             int sf_start = sf * WII_ADPCM_SAMPLES_PER_BLOCK;
+            const int16_t *pcm = tr->pcm_buf + tr->pcm_pos * tr->channels;
             for (int n = 0; n < WII_ADPCM_SAMPLES_PER_BLOCK; n += 2) {
                 int16_t s0 = 0, s1 = 0;
                 if (sf_start + n < available_samples) {
-                    s0 = tr->pcm_buf[(sf_start + n) * tr->channels + ch];
+                    s0 = pcm[(sf_start + n) * tr->channels + ch];
                 }
                 if (sf_start + n + 1 < available_samples) {
-                    s1 = tr->pcm_buf[(sf_start + n + 1) * tr->channels + ch];
+                    s1 = pcm[(sf_start + n + 1) * tr->channels + ch];
                 }
                 uint8_t lo = mo_ima_compress(c, s0);
                 uint8_t hi = mo_ima_compress(c, s1);
@@ -435,12 +455,10 @@ static int encode_adpcm_blocks_track(MoTrackContext *tr, uint8_t *out, int subfr
     int consumed_samples = subframes * WII_ADPCM_SAMPLES_PER_BLOCK;
     if (consumed_samples >= tr->pcm_samples) {
         tr->pcm_samples = 0;
+        tr->pcm_pos = 0;
     } else {
-        int remaining = tr->pcm_samples - consumed_samples;
-        memmove(tr->pcm_buf,
-                tr->pcm_buf + consumed_samples * tr->channels,
-                (size_t)remaining * tr->channels * sizeof(int16_t));
-        tr->pcm_samples = remaining;
+        tr->pcm_pos += consumed_samples;
+        tr->pcm_samples -= consumed_samples;
     }
 
     return written;
@@ -451,11 +469,13 @@ static int encode_adpcm_blocks(MoMuxContext *mo, uint8_t *out, int subframes)
     MoTrackContext tr;
     tr.channels = mo->channels;
     tr.pcm_buf = mo->pcm_buf;
+    tr.pcm_pos = mo->pcm_pos;
     tr.pcm_samples = mo->pcm_samples;
     tr.pcm_capacity = mo->pcm_capacity;
     tr.adpcm[0] = mo->adpcm[0];
     tr.adpcm[1] = mo->adpcm[1];
     int ret = encode_adpcm_blocks_track(&tr, out, subframes);
+    mo->pcm_pos = tr.pcm_pos;
     mo->pcm_samples = tr.pcm_samples;
     mo->adpcm[0] = tr.adpcm[0];
     mo->adpcm[1] = tr.adpcm[1];
@@ -946,18 +966,11 @@ static int flush_chunk(AVFormatContext *s)
         if (!audio_payload) return AVERROR(ENOMEM);
         free_audio_payload = 1;
         int avail = FFMIN(target, mo->pcm_samples);
-        memcpy(audio_payload, mo->pcm_buf,
+        memcpy(audio_payload, mo->pcm_buf + mo->pcm_pos * mo->channels,
                (size_t)avail * mo->channels * sizeof(int16_t));
         audio_payload_size = bytes;
         audio_chunk_size = bytes;
-        if (avail < mo->pcm_samples) {
-            int rem = mo->pcm_samples - avail;
-            memmove(mo->pcm_buf, mo->pcm_buf + avail * mo->channels,
-                    (size_t)rem * mo->channels * sizeof(int16_t));
-            mo->pcm_samples = rem;
-        } else {
-            mo->pcm_samples = 0;
-        }
+        consume_pcm(mo, avail);
     } else if (is_vorbis && mo->vq_count > 0) {
         /* Retail Wii .mo Vorbis ('AV') section format — matches Nintendo SDK
          * output (Excitebike Info Video, basic.mo):
@@ -1052,12 +1065,13 @@ static int flush_chunk(AVFormatContext *s)
             for (int fi = 0; fi < frames_to_encode; fi++) {
                 /* Convert 256 s16 samples per channel → float planar */
                 const float scale = 1.0f / 32768.0f;
+                const int16_t *pcm = mo->pcm_buf + mo->pcm_pos * mo->channels;
                 for (int ch = 0; ch < mo->channels; ch++) {
                     float *dst = (float *)mo->fa_frame->extended_data[ch];
                     for (int n = 0; n < 256; n++) {
                         int si = fi * 256 + n;
                         int16_t s = (si < mo->pcm_samples)
-                                    ? mo->pcm_buf[si * mo->channels + ch]
+                                    ? pcm[si * mo->channels + ch]
                                     : 0;
                         dst[n] = s * scale;
                     }
@@ -1070,7 +1084,7 @@ static int flush_chunk(AVFormatContext *s)
                     for (int ch = 0; ch < mo->channels; ch++)
                         for (int n = 0; n < 64 && (fi + 1) * 256 + n < mo->pcm_samples; n++)
                             ahead[ch * 64 + n] =
-                                mo->pcm_buf[((fi + 1) * 256 + n) * mo->channels + ch] * scale;
+                                pcm[((fi + 1) * 256 + n) * mo->channels + ch] * scale;
                     av_opt_set_bin(mo->fa_enc->priv_data, "lookahead", (const uint8_t *)ahead,
                                    mo->channels * 64 * sizeof(float), 0);
                 }
@@ -1095,15 +1109,7 @@ static int flush_chunk(AVFormatContext *s)
             }
 
             /* Remove consumed samples from pcm_buf */
-            int consumed = frames_to_encode * 256;
-            if (consumed >= mo->pcm_samples) {
-                mo->pcm_samples = 0;
-            } else {
-                int remaining = mo->pcm_samples - consumed;
-                memmove(mo->pcm_buf, mo->pcm_buf + consumed * mo->channels,
-                        (size_t)remaining * mo->channels * sizeof(int16_t));
-                mo->pcm_samples = remaining;
-            }
+            consume_pcm(mo, frames_to_encode * 256);
 
             if (fa_out_len > 0) {
                 audio_payload      = fa_out;
@@ -1399,17 +1405,16 @@ static int send_vorbis_frame(MoMuxContext *mo, int n)
     av_channel_layout_copy(&mo->vorbis_frame->ch_layout, &mo->vorbis_enc->ch_layout);
     if ((ret = av_frame_get_buffer(mo->vorbis_frame, 0)) < 0)
         return ret;
+    const int16_t *pcm = mo->pcm_buf + mo->pcm_pos * mo->channels;
+    const float scale = 1.0f / 32768.0f;
     for (int ch = 0; ch < enc_ch; ch++) {
         float *dst = (float *)mo->vorbis_frame->extended_data[ch];
         int src_ch = (ch < mo->channels) ? ch : 0; /* mono -> duplicate to stereo */
         for (int i = 0; i < n; i++)
-            dst[i] = mo->pcm_buf[i * mo->channels + src_ch] / 32768.0f;
+            dst[i] = pcm[i * mo->channels + src_ch] * scale;
     }
     /* Consume n sample-frames from the front of pcm_buf. */
-    if (n < mo->pcm_samples)
-        memmove(mo->pcm_buf, mo->pcm_buf + n * mo->channels,
-                (size_t)(mo->pcm_samples - n) * mo->channels * sizeof(int16_t));
-    mo->pcm_samples -= n;
+    consume_pcm(mo, n);
     if ((ret = avcodec_send_frame(mo->vorbis_enc, mo->vorbis_frame)) < 0)
         return ret;
     return drain_vorbis_enc(mo);
