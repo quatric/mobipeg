@@ -341,6 +341,31 @@ class Streams(unittest.TestCase):
         self.assertGreaterEqual(r.returncode, 0)
         self.assertIn(b"Damaged frame", r.stderr)
 
+    def test_mutated_streams_never_crash(self):
+        """Random damage anywhere, half of it in the headers and tables: refused or decoded,
+        never a signal or a hang. (ffmpeg exits with the low byte of its error code, so only a
+        negative status, a signal, counts.)"""
+        adpcm = gold("audio_ramp44_in.bin")
+        base = make_stream([(0, self.iframe), (1, gold("pframe_mvres_in.bin")),
+                            (2, gold("type2_mvres_in.bin")), (1, gold("pframe_skip_in.bin")),
+                            (0, self.iframe)],
+                           audio=(2, 22050, 2, [struct.pack("<I", 64) + adpcm[:36] * 2,
+                                                struct.pack("<I", 128) + adpcm]))
+        rnd = random.Random(1)
+        path = os.path.join(self.tmp.name, "m.gba")
+        for it in range(120):
+            b = bytearray(base)
+            for _ in range(rnd.choice((1, 2, 4, 8, 16))):
+                pos = rnd.randrange(len(b)) if rnd.random() < 0.6 else rnd.randrange(0, 120)
+                b[pos] = rnd.randrange(256)
+            if rnd.random() < 0.15:
+                b = b[:rnd.randrange(1, len(b))]
+            with open(path, "wb") as f:
+                f.write(bytes(b))
+            r = run([FFMPEG, "-nostdin", "-v", "error", "-f", "gbamobi", "-i", path, "-f", "null",
+                     "-"], timeout=30)
+            self.assertGreaterEqual(r.returncode, 0, "signal on iteration %d" % it)
+
     def test_unsupported_audio_codec_leaves_the_video(self):
         s = make_stream([(0, self.iframe), (1, gold("pframe_skip_in.bin"))],
                         audio=(1, 8000, 1, [bytes(64)]))
