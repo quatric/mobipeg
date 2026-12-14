@@ -1148,34 +1148,37 @@ static int mods_sx_encode_audio(AVFormatContext *s)
     if ((ret = avcodec_open2(enc, codec, &opts)) < 0)
         goto end;
 
+    frame->format      = AV_SAMPLE_FMT_S16;
+    frame->sample_rate = m->sx_rate;
+    frame->nb_samples  = enc->frame_size;
+    if ((ret = av_channel_layout_copy(&frame->ch_layout, &enc->ch_layout)) < 0 ||
+        (ret = av_frame_get_buffer(frame, 0)) < 0)
+        goto end;
+
     /* frame_size samples at a time, the last frame short, then the flush,
      * which is when vx_audio trains and encodes */
-    for (int64_t pos = 0; ret != AVERROR_EOF; ) {
+    for (int64_t pos = 0; pos < m->sx_pcm_n; ) {
         const int n = (int)FFMIN(enc->frame_size, m->sx_pcm_n - pos);
-        if (n > 0) {
-            av_frame_unref(frame);
-            frame->format      = AV_SAMPLE_FMT_S16;
-            frame->sample_rate = m->sx_rate;
-            frame->nb_samples  = n;
-            frame->pts         = pos;
-            if ((ret = av_channel_layout_copy(&frame->ch_layout, &enc->ch_layout)) < 0 ||
-                (ret = av_frame_get_buffer(frame, 0)) < 0)
-                goto end;
-            memcpy(frame->data[0], m->sx_pcm + pos * m->channels,
-                   (size_t)n * m->channels * sizeof(int16_t));
-            pos += n;
-        }
-        if ((ret = avcodec_send_frame(enc, n > 0 ? frame : NULL)) < 0)
+        if ((ret = av_frame_make_writable(frame)) < 0)
             goto end;
-        while ((ret = avcodec_receive_packet(enc, pkt)) >= 0) {
-            ret = mods_sx_take_packet(m, pkt);
-            av_packet_unref(pkt);
-            if (ret < 0)
-                goto end;
-        }
-        if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF)
+        frame->nb_samples = n;
+        frame->pts        = pos;
+        memcpy(frame->data[0], m->sx_pcm + pos * m->channels,
+               (size_t)n * m->channels * sizeof(int16_t));
+        pos += n;
+        if ((ret = avcodec_send_frame(enc, frame)) < 0)
             goto end;
     }
+    if ((ret = avcodec_send_frame(enc, NULL)) < 0)
+        goto end;
+    while ((ret = avcodec_receive_packet(enc, pkt)) >= 0) {
+        ret = mods_sx_take_packet(m, pkt);
+        av_packet_unref(pkt);
+        if (ret < 0)
+            goto end;
+    }
+    if (ret != AVERROR_EOF)
+        goto end;
     ret = 0;
 end:
     av_bprint_finalize(&periods, NULL);
