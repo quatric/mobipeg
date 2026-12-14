@@ -148,7 +148,8 @@ static int gbav_decode(AVCodecContext *avctx, AVFrame *frame,
         for (int x = 0; x < avctx->width; x++)
             AV_WL16(frame->data[0] + y * frame->linesize[0] + 2 * x,
                     dst[y * GBAV_PAGE_W + x]);
-    if (flags & 1) {
+    /* a picture that replaces both codebooks is a key picture */
+    if ((flags & 3) == 3) {
         frame->pict_type = AV_PICTURE_TYPE_I;
         frame->flags    |= AV_FRAME_FLAG_KEY;
     } else {
