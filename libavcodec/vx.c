@@ -880,6 +880,8 @@ static int decode_residu_cavlc(VXDecCtx *c, int x, int y, int nc, int plane)
                 if (run_before < 0)
                     return AVERROR_INVALIDDATA;
                 zeros_left -= run_before;
+                if (zeros_left < 0)     /* it indexes the run tables next */
+                    return AVERROR_INVALIDDATA;
                 wpos -= run_before;
             }
         }
@@ -1210,10 +1212,13 @@ static int vx_decode_vframe(AVCodecContext *avctx, GetBitContext *gb,
     for (int i = 0; i < 3; i++)
         c.refs[i] = (refs[i].data[0]) ? &refs[i] : NULL;
 
-    c.coeff_y_stride = width / 4 + 1;
-    c.coeff_uv_stride = width / 8 + 1;
-    c.coeff_y = av_calloc((size_t)(height / 4 + 1) * c.coeff_y_stride, 1);
-    c.coeff_uv = av_calloc((size_t)(height / 8 + 1) * c.coeff_uv_stride, 1);
+    /* One cell of border before and after each row and column: a block 4 wide or 4
+     * high at the right or bottom edge of the picture still sets the (unused) cells of
+     * its 8x8 group beyond it, and the player's tables are wider than any picture. */
+    c.coeff_y_stride = width / 4 + 2;
+    c.coeff_uv_stride = width / 8 + 2;
+    c.coeff_y = av_calloc((size_t)(height / 4 + 2) * c.coeff_y_stride, 1);
+    c.coeff_uv = av_calloc((size_t)(height / 8 + 2) * c.coeff_uv_stride, 1);
     c.vectors_stride = width / 16 + 2;
     c.vectors = av_calloc((size_t)(height / 16 + 1) * c.vectors_stride, sizeof(*c.vectors));
     if (!c.coeff_y || !c.coeff_uv || !c.vectors) {
