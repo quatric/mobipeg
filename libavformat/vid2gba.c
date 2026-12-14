@@ -359,6 +359,7 @@ const FFInputFormat ff_vid2gba_demuxer = {
     .p.long_name    = NULL_IF_CONFIG_SMALL("vid2gba Game Boy Advance cartridge"),
     .p.extensions   = "gba",
     .p.priv_class   = &v2g_class,
+    .flags_internal = FF_INFMT_FLAG_INIT_CLEANUP,
     .priv_data_size = sizeof(V2GContext),
     .read_probe     = v2g_probe,
     .read_header    = v2g_read_header,

@@ -57,8 +57,8 @@ static av_cold int gbamobi_video_init(AVCodecContext *avctx)
         avctx->width % 8 || avctx->height % 8)
         return AVERROR_INVALIDDATA;
     avctx->pix_fmt = AV_PIX_FMT_BGR555LE;
-    s->ref = av_calloc(avctx->width * avctx->height, sizeof(*s->ref));
-    s->cur = av_calloc(avctx->width * avctx->height, sizeof(*s->cur));
+    s->ref = av_calloc((size_t)avctx->width * avctx->height, sizeof(*s->ref));
+    s->cur = av_calloc((size_t)avctx->width * avctx->height, sizeof(*s->cur));
     if (!s->ref || !s->cur)
         return AVERROR(ENOMEM);
     return 0;
@@ -191,6 +191,7 @@ const FFCodec ff_gbamobi_decoder = {
     .close          = gbamobi_video_close,
     FF_CODEC_DECODE_CB(gbamobi_video_decode),
     .p.capabilities = AV_CODEC_CAP_DR1,
+    .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
     CODEC_PIXFMTS(AV_PIX_FMT_BGR555LE),
 };
 
