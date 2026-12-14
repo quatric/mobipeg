@@ -612,6 +612,7 @@ enum AVCodecID {
     AV_CODEC_ID_VID2GBA_AUDIO,
     AV_CODEC_ID_M3GBS,
     AV_CODEC_ID_MOCMUS1,
+    AV_CODEC_ID_MOCMUS2,
 
     /* subtitle codecs */
     AV_CODEC_ID_FIRST_SUBTITLE = 0x17000,          ///< A dummy ID pointing at the start of subtitle codecs.

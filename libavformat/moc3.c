@@ -36,7 +36,8 @@ typedef struct MOC3DemuxContext {
     int        is_vid3;         /* vid3: the records of the Symbian ringtone clips */
     int        is_vxs1;         /* vxs1: the VX (GBA Video) frames of the Symbian players */
     int        is_wxs1;         /* wxs1: the clips of the Symbian, Windows Mobile and Palm OS players */
-    int        mus_channels;    /* wxs1, vxs1: channels of the mus1 audio, 0 if none is decoded */
+    int        mus_channels;    /* wxs1, vxs1: channels of the mus1 or mus2 audio, 0 if none is decoded */
+    int        mus2;            /* and whether it is mus2 */
     int        audio_pending;   /* wxs1, vxs1: the audio of the record just read is next */
     int64_t    audio_pos;       /* where it starts (its size word) */
     int64_t    audio_end;       /* and where the record ends */
@@ -90,9 +91,10 @@ typedef struct MOC3DemuxContext {
  * giving 16 + hdr_size + payload_size == filesize. */
 /* Content types the Symbian players dispatch on besides fla2/gvi3 (Em-Flash)
  * and vid2/vid3/vxs1/wxs1 (video): fvhd is a video codec, mus1/Mus1 and
- * mus2/Mus2 are music.  Their decoders only exist as ARM code in the players;
- * see doc/mobiclip_symbian_players.md.  They are recognised so that the reason
- * for refusing them can be given. */
+ * mus2/Mus2 are music.  The music is decoded when it is the sound of a vid3, vxs1
+ * or wxs1 clip (mocmus1, mocmus2); as a file of its own, and fvhd, they are only
+ * ARM code in the players, see doc/mobiclip_symbian_players.md.  They are
+ * recognised so that the reason for refusing them can be given. */
 static int moc3_unsupported_tag(uint32_t tag)
 {
     return tag == MKTAG('f', 'v', 'h', 'd') || tag == MKTAG('m', 'u', 's', '1') ||
@@ -347,6 +349,72 @@ static int moc3_load_fla(AVFormatContext *s, int *w, int *h, int *rate, int *nfr
     return 0;
 }
 
+/* the longest audio chunk of mus2 blocks looked into: the real ones have 12 to 20 blocks at most */
+#define MOC3_MUS2_MAX_CHUNK 1024
+
+/* the samples per channel of an audio chunk, 0 if it is not whole blocks (the chunks of
+ * mus2 may end with two bytes of padding).  A stereo chunk has the blocks of the channels
+ * in turn.  mus1: 40 bytes make 256 samples.  mus2: 10, 12, 14 or 20 bytes, by two bits
+ * of the second word, make 128; buf is only looked at for those. */
+static int moc3_mus_samples(const uint8_t *buf, uint32_t len, int mus2, int channels)
+{
+    static const uint8_t size[4] = { 20, 14, 12, 10 };
+    uint32_t blocks = 0;
+
+    if (!mus2) {
+        blocks = len / 40;
+        if (len % 40 || blocks % channels)
+            return 0;
+        return blocks / channels * 256;
+    }
+    if (len > MOC3_MUS2_MAX_CHUNK)
+        return 0;
+    while (len >= 4) {
+        uint32_t n = size[(AV_RL16(buf + 2) >> 12) & 3];
+
+        if (n > len)
+            return 0;
+        buf += n;
+        len -= n;
+        blocks++;
+    }
+    /* less than a header is left: the padding to a multiple of four bytes */
+    return blocks % channels ? 0 : blocks / channels * 128;
+}
+
+/* the audio of the record whose picture was just returned: a 32 bit length and that many
+ * bytes at audio_pos, up to audio_end.  Returns the size of the packet, or 0 if the record
+ * has no usable audio, when nothing was read. */
+static int moc3_read_audio_packet(AVFormatContext *s, AVPacket *pkt)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    uint32_t len;
+    int samples = 0, ret;
+
+    m->audio_pending = 0;
+    if (avio_seek(pb, m->audio_pos, SEEK_SET) < 0)
+        return AVERROR_EOF;
+    len = avio_rl32(pb);
+    if (avio_feof(pb) || m->audio_end - m->audio_pos < 4 || len > m->audio_end - m->audio_pos - 4)
+        return 0;
+    if ((ret = av_get_packet(pb, pkt, len)) < 0)
+        return ret;
+    if (ret == len)
+        samples = moc3_mus_samples(pkt->data, len, m->mus2, m->mus_channels);
+    if (!samples) {
+        av_packet_unref(pkt);
+        return 0;
+    }
+    pkt->stream_index = 1;
+    pkt->pts = pkt->dts = m->audio_pts;
+    pkt->duration = samples;
+    pkt->flags |= AV_PKT_FLAG_KEY;
+    pkt->pos = m->audio_pos;
+    m->audio_pts += samples;
+    return ret;
+}
+
 /*
  * vid3 files (the "MOR3" ringtone clips) have no payload size where the other
  * types keep it.  The header region ends with eight LE32 words instead:
@@ -356,16 +424,17 @@ static int moc3_load_fla(AVFormatContext *s, int *w, int *h, int *rate, int *nfr
  *   8   frame rate    8.8 fixed point
  *   12  the file size minus 288, where a signature-looking trailer starts
  *   16  a word of unknown meaning (5632 and 8668 in the files seen)
- *   20  three more words (120, 96 and 1 in the files seen)
+ *   20  the size of the largest audio chunk (120 in the files seen, 0 if there is no audio),
+ *   24  and two more words (96 and 1 in the files seen)
  *
  * followed by one record per frame:
  *
  *   0   size       LE32, of the rest of the record
  *   4   two LE32, minus the offset of the first record (0 in the first)
  *   12  frame number
- *   16  size of what follows up to the audio, LE32
- *   20  the two LE32 sizes that start a mocvid3 picture, then the picture
- *   ..  audio, 76 or 116 bytes of data this demuxer does not decode
+ *   16  size of the picture, LE32
+ *   20  the picture: the two LE32 sizes that start a mocvid3 picture, then the rest of it
+ *   ..  audio: a LE32 length (80 or 120) and that many bytes, 2 or 3 blocks of mus1
  *
  * and finally a record whose size is 0.
  */
@@ -373,7 +442,7 @@ static int moc3_read_vid3_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
 {
     MOC3DemuxContext *m = s->priv_data;
     AVIOContext *pb = s->pb;
-    uint32_t w, h, rate;
+    uint32_t w, h, rate, audio;
 
     if (avio_seek(pb, hdr_size, SEEK_SET) < 0)
         return AVERROR_INVALIDDATA;
@@ -385,6 +454,10 @@ static int moc3_read_vid3_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
         av_log(s, AV_LOG_ERROR, "invalid vid3 header (%ux%u, rate %u/256)\n", w, h, rate);
         return AVERROR_INVALIDDATA;
     }
+    avio_skip(pb, 8);
+    audio = avio_rl32(pb);
+    if (avio_feof(pb))
+        return AVERROR_INVALIDDATA;
 
     m->is_vid3        = 1;
     m->data_start     = hdr_size + 32;
@@ -393,6 +466,21 @@ static int moc3_read_vid3_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
     vst->codecpar->width    = w;
     vst->codecpar->height   = h;
     avpriv_set_pts_info(vst, 64, 256, rate);
+    if (audio) {
+        /* the sound is mus1 cut to 16000 Hz: 2 or 3 blocks of 256 samples to a picture of 25
+         * a second, which no header word says */
+        AVStream *ast = avformat_new_stream(s, NULL);
+
+        if (!ast)
+            return AVERROR(ENOMEM);
+        m->mus_channels = 1;
+        ast->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
+        ast->codecpar->codec_id    = AV_CODEC_ID_MOCMUS1;
+        ast->codecpar->sample_rate = 16000;
+        av_channel_layout_default(&ast->codecpar->ch_layout, 1);
+        avpriv_set_pts_info(ast, 64, 1, 16000);
+        ast->start_time = 0;
+    }
     return 0;
 }
 
@@ -404,6 +492,8 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
     uint32_t size, frame, cs;
     int ret;
 
+    if (m->audio_pending && (ret = moc3_read_audio_packet(s, pkt)) != 0)
+        return ret;
     if (avio_seek(pb, pos, SEEK_SET) < 0)
         return AVERROR_EOF;
     size = avio_rl32(pb);
@@ -412,10 +502,10 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
     cs    = avio_rl32(pb);
     if (avio_feof(pb) || !size)
         return AVERROR_EOF;
-    if (size < 12 || cs < 8 || cs > size - 12 || frame != m->current_frame)
+    if (size < 12 || cs < 8 || cs > size - 4 || frame != m->current_frame)
         return AVERROR_INVALIDDATA;
 
-    ret = av_get_packet(pb, pkt, cs + 8);
+    ret = av_get_packet(pb, pkt, cs);
     if (ret < 0)
         return ret;
     pkt->stream_index = 0;
@@ -426,6 +516,11 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
     pkt->pos = pos;
     m->current_frame++;
     m->next_chunk_pos = pos + 16 + (int64_t)size;
+    if (m->mus_channels) {
+        m->audio_pending = 1;
+        m->audio_pos     = pos + 20 + cs;
+        m->audio_end     = m->next_chunk_pos;
+    }
     return ret;
 }
 
@@ -440,8 +535,8 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
  *   16  flags (1, or 0x8501 in the Symbian clips)
  *   20  the file size minus 292 or so, where a trailer starts
  *   24  a word of unknown meaning
- *   28  the tag of the audio, "Mus1" or "mus2" (not decoded here)
- *   32  a word of unknown meaning
+ *   28  the tag of the audio: "mus1" or "Mus1" (stereo), 44100 Hz, or "mus2" or "Mus2", 16000 Hz
+ *   32  the size of the longest audio chunk
  *
  * followed by one record per frame, laid out like the vid3 ones:
  *
@@ -465,16 +560,6 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
  * picture says whether it is a key frame, so only the first is flagged and a seek
  * goes back to the start.
  */
-/* the samples per channel of an audio chunk of mus1 blocks: 40 bytes make 256 samples
- * of one channel, and a stereo chunk has the blocks of the channels in turn */
-static int moc3_mus1_samples(uint32_t len, int channels)
-{
-    uint32_t blocks = len / 40;
-
-    if (len % 40 || blocks % channels)
-        return 0;
-    return blocks / channels * 256;
-}
 
 static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr_size,
                                  int vxs1)
@@ -524,17 +609,19 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
     tag = avio_rl32(pb);
     if (avio_feof(pb))
         return AVERROR_INVALIDDATA;
-    if (tag == MKTAG('m', 'u', 's', '1') || tag == MKTAG('M', 'u', 's', '1')) {
+    if (tag == MKTAG('m', 'u', 's', '1') || tag == MKTAG('M', 'u', 's', '1') ||
+        tag == MKTAG('m', 'u', 's', '2') || tag == MKTAG('M', 'u', 's', '2')) {
         AVStream *ast = avformat_new_stream(s, NULL);
 
         if (!ast)
             return AVERROR(ENOMEM);
-        m->mus_channels = tag == MKTAG('M', 'u', 's', '1') ? 2 : 1;
+        m->mus2         = (tag & 0xFF000000) == 0x32000000;
+        m->mus_channels = (tag & 0xFF) == 'M' ? 2 : 1;
         ast->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
-        ast->codecpar->codec_id    = AV_CODEC_ID_MOCMUS1;
-        ast->codecpar->sample_rate = 44100;
+        ast->codecpar->codec_id    = m->mus2 ? AV_CODEC_ID_MOCMUS2 : AV_CODEC_ID_MOCMUS1;
+        ast->codecpar->sample_rate = m->mus2 ? 16000 : 44100;
         av_channel_layout_default(&ast->codecpar->ch_layout, m->mus_channels);
-        avpriv_set_pts_info(ast, 64, 1, 44100);
+        avpriv_set_pts_info(ast, 64, 1, ast->codecpar->sample_rate);
         ast->start_time = 0;
     }
     vst->codecpar->width    = w;
@@ -589,13 +676,19 @@ static int moc3_read_wxs1_header(AVFormatContext *s, AVStream *vst, uint32_t hdr
                     return AVERROR(ENOMEM);
             }
             if (m->mus_channels && size - 4 - cs >= 4) {
+                uint8_t chunk[MOC3_MUS2_MAX_CHUNK];
                 uint32_t len;
 
                 if (avio_seek(pb, pos + 20 + cs, SEEK_SET) < 0)
                     break;
                 len = avio_rl32(pb);
-                if (len <= size - 8 - cs)
-                    samples += moc3_mus1_samples(len, m->mus_channels);
+                if (len <= size - 8 - cs) {
+                    if (m->mus2) {
+                        if (len > sizeof(chunk) || avio_read(pb, chunk, len) != len)
+                            len = 0;
+                    }
+                    samples += moc3_mus_samples(chunk, len, m->mus2, m->mus_channels);
+                }
             }
             pos += 16 + (int64_t)size;
         }
@@ -614,27 +707,8 @@ static int moc3_read_wxs1_packet(AVFormatContext *s, AVPacket *pkt)
     int ret;
 
     if (m->audio_pending) {
-        /* the audio of the record whose picture was just returned */
-        uint32_t len;
-        int samples;
-
-        m->audio_pending = 0;
-        if (avio_seek(pb, m->audio_pos, SEEK_SET) < 0)
-            return AVERROR_EOF;
-        len = avio_rl32(pb);
-        samples = m->audio_end - m->audio_pos >= 4 && len <= m->audio_end - m->audio_pos - 4 ?
-                  moc3_mus1_samples(len, m->mus_channels) : 0;
-        if (samples) {
-            if ((ret = av_get_packet(pb, pkt, len)) < 0)
-                return ret;
-            pkt->stream_index = 1;
-            pkt->pts = pkt->dts = m->audio_pts;
-            pkt->duration = samples;
-            pkt->flags |= AV_PKT_FLAG_KEY;
-            pkt->pos = m->audio_pos;
-            m->audio_pts += samples;
+        if ((ret = moc3_read_audio_packet(s, pkt)) != 0)
             return ret;
-        }
         pos = m->next_chunk_pos;
     }
 
@@ -994,6 +1068,8 @@ static int moc3_read_seek(AVFormatContext *s, int stream_index, int64_t timestam
             return AVERROR(ENOSYS);
         m->current_frame  = 0;
         m->next_chunk_pos = m->data_start;
+        m->audio_pending  = 0;
+        m->audio_pts      = 0;
         return 0;
     }
     if (m->is_vid2) {

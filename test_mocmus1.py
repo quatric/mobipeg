@@ -80,10 +80,6 @@ class Mus1(unittest.TestCase):
         r = probe(make_file([BLOCKS[0:2]], b"Mus1"), "stream=codec_name,sample_rate,channels")
         self.assertIn("mocmus1,44100,2", r.stdout)
 
-    def test_mus2_is_not_given_a_stream(self):
-        r = probe(make_file([BLOCKS[0:2]], b"mus2"), "stream=codec_type")
-        self.assertEqual(r.stdout.split(), ["video"])
-
     def test_state_runs_on_between_packets(self):
         one = pcm(make_file([BLOCKS[0:4]], pictures=[KEY16]))
         two = pcm(make_file([BLOCKS[0:1], BLOCKS[1:4]]))
