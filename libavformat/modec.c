@@ -83,7 +83,8 @@ static int mo_probe(const AVProbeData *p)
     if (AV_RL32(p->buf) == MO_TAG) {
         if (AV_RL32(p->buf + 4) < 0x28) // Rough minimum size
             return 0;
-        if (AV_RL16(p->buf + 8) != FORMAT_LENGTH) // Typically first
+        /* Typically 'TL' first; a signed clip starts with its 'pc' signature */
+        if (AV_RL16(p->buf + 8) != FORMAT_LENGTH && AV_RL16(p->buf + 8) != FORMAT_RSA)
             return 0;
         return AVPROBE_SCORE_MAX;
     }

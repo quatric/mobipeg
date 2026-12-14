@@ -78,6 +78,19 @@ typedef struct MOC3DemuxContext {
  *   16+hdr_size  payload
  *
  * giving 16 + hdr_size + payload_size == filesize. */
+/* Content types the Symbian players dispatch on besides fla2/gvi3 (Em-Flash)
+ * and vid2/vid3 (video): vxs1, wxs1 and fvhd are video codecs, mus1/Mus1 and
+ * mus2/Mus2 are music.  Their decoders only exist as ARM code in the players;
+ * see doc/mobiclip_symbian_players.md.  They are recognised so that the reason
+ * for refusing them can be given. */
+static int moc3_unsupported_tag(uint32_t tag)
+{
+    return tag == MKTAG('v', 'x', 's', '1') || tag == MKTAG('w', 'x', 's', '1') ||
+           tag == MKTAG('f', 'v', 'h', 'd') || tag == MKTAG('m', 'u', 's', '1') ||
+           tag == MKTAG('M', 'u', 's', '1') || tag == MKTAG('m', 'u', 's', '2') ||
+           tag == MKTAG('M', 'u', 's', '2');
+}
+
 static int moc3_probe(const AVProbeData *p)
 {
     uint32_t magic, tag, hdr_size;
@@ -86,7 +99,8 @@ static int moc3_probe(const AVProbeData *p)
         return 0;
 
     magic = AV_RL32(p->buf);
-    if (magic != MKTAG('M', 'O', 'C', '3') && magic != MKTAG('M', 'O', 'C', '2'))
+    if (magic != MKTAG('M', 'O', 'C', '3') && magic != MKTAG('M', 'O', 'C', '2') &&
+        magic != MKTAG('M', 'O', 'R', '3') && magic != MKTAG('M', 'O', 'A', '3'))
         return 0;
 
     tag = AV_RL32(p->buf + 8);
@@ -94,7 +108,7 @@ static int moc3_probe(const AVProbeData *p)
      * same parser, so the version digit does not change the layout. */
     if (tag != MKTAG('f', 'l', 'a', '2') && tag != MKTAG('f', 'l', 'a', '3') &&
         tag != MKTAG('v', 'i', 'd', '2') && tag != MKTAG('v', 'i', 'd', '3') &&
-        tag != MKTAG('g', 'v', 'i', '3'))
+        tag != MKTAG('g', 'v', 'i', '3') && !moc3_unsupported_tag(tag))
         return 0;
 
     hdr_size = AV_RL32(p->buf + 4);
@@ -326,7 +340,7 @@ static int moc3_read_header(AVFormatContext *s)
 {
     MOC3DemuxContext *m = s->priv_data;
     AVIOContext *pb = s->pb;
-    uint32_t tag;
+    uint32_t magic, tag;
     uint32_t hdr_size;
     int64_t video_data_start;
     int ret;
@@ -339,12 +353,21 @@ static int moc3_read_header(AVFormatContext *s)
     vst->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
     vst->codecpar->codec_id   = AV_CODEC_ID_MOBICLIP;
 
-    /* Read magic (MOC2 and MOC3 share this container) */
-    avio_skip(pb, 4); /* "MOC2" / "MOC3" */
+    /* Read magic (MOC2, MOC3, MOR3 and MOA3 share this container) */
+    magic = avio_rl32(pb); /* "MOC2" / "MOC3" / "MOR3" / "MOA3" */
     hdr_size = avio_rl32(pb);
     tag = avio_rl32(pb);
     if (hdr_size < 16 || hdr_size > (1 << 20))
         return AVERROR_INVALIDDATA;
+    if (moc3_unsupported_tag(tag) ||
+        (magic == MKTAG('M', 'O', 'R', '3') && tag == MKTAG('v', 'i', 'd', '3'))) {
+        av_log(s, AV_LOG_ERROR,
+               "MobiClip %c%c%c%c clip of type '%c%c%c%c' is recognised, but its codec is not "
+               "implemented (it only exists as ARM code in the Symbian players)\n",
+               (char)magic, (char)(magic >> 8), (char)(magic >> 16), (char)(magic >> 24),
+               (char)tag, (char)(tag >> 8), (char)(tag >> 16), (char)(tag >> 24));
+        return AVERROR_PATCHWELCOME;
+    }
 
     m->is_vid2 = (tag == MKTAG('v', 'i', 'd', '2') || tag == MKTAG('v', 'i', 'd', '3'));
     /* gvi3 is the same scrambled SWF body as fla2/fla3 (every sample descrambles
