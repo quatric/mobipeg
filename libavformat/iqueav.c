@@ -41,6 +41,7 @@
 #include "libavutil/opt.h"
 #include "avformat.h"
 #include "demux.h"
+#include "gbalz77.h"
 #include "internal.h"
 
 #define IQ_ROM_BASE   0x08000000u
@@ -115,46 +116,6 @@ static int iq_find_table(const uint8_t *rom, int64_t size, int64_t *table,
         t += 4 * (int64_t)n;
     }
     return -1;
-}
-
-/* GBA BIOS LZ77: returns the number of input bytes used, or a negative error. */
-static int iq_lz77(const uint8_t *in, int in_size, uint8_t *out, int out_size)
-{
-    int ip = 4, op = 0;
-
-    if (in_size < 4 || (int)(AV_RL32(in) >> 8) != out_size)
-        return AVERROR_INVALIDDATA;
-    while (op < out_size) {
-        int flags;
-
-        if (ip >= in_size)
-            return AVERROR_INVALIDDATA;
-        flags = in[ip++];
-        for (int mask = 0x80; mask && op < out_size; mask >>= 1) {
-            if (flags & mask) {
-                int token, dist, len;
-
-                if (in_size - ip < 2)
-                    return AVERROR_INVALIDDATA;
-                token = AV_RL16(in + ip);
-                ip   += 2;
-                dist  = (((token & 0x0f) << 8) | (token >> 8)) + 1;
-                len   = ((token & 0xf0) >> 4) + 3;
-                if (dist > op)
-                    return AVERROR_INVALIDDATA;
-                len = FFMIN(len, out_size - op);
-                while (len--) {
-                    out[op] = out[op - dist];
-                    op++;
-                }
-            } else {
-                if (ip >= in_size)
-                    return AVERROR_INVALIDDATA;
-                out[op++] = in[ip++];
-            }
-        }
-    }
-    return ip;
 }
 
 static int iq_read_header(AVFormatContext *s)
@@ -259,7 +220,7 @@ static int iq_read_packet(AVFormatContext *s, AVPacket *pkt)
             return AVERROR_INVALIDDATA;
         if ((ret = av_new_packet(pkt, IQ_PIXELS)) < 0)
             return ret;
-        ret = iq_lz77(m->rom + fo, FFMIN(IQ_MAX_LZ, m->size - fo), pkt->data, IQ_PIXELS);
+        ret = ff_gba_lz77(m->rom + fo, FFMIN(IQ_MAX_LZ, m->size - fo), pkt->data, IQ_PIXELS);
         if (ret < 0) {
             av_log(s, AV_LOG_ERROR, "Damaged picture %u\n", m->vi);
             return ret;

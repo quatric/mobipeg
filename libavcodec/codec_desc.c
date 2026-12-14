@@ -3809,7 +3809,7 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .id        = AV_CODEC_ID_VID2GBA_AUDIO,
         .type      = AVMEDIA_TYPE_AUDIO,
         .name      = "vid2gba_audio",
-        .long_name = NULL_IF_CONFIG_SMALL("vid2gba cartridge IMA ADPCM audio"),
+        .long_name = NULL_IF_CONFIG_SMALL("vid2gba / VMKFS cartridge IMA ADPCM audio"),
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {

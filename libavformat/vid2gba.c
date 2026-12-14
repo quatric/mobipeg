@@ -255,6 +255,7 @@ static int v2g_read_header(AVFormatContext *s)
         ast->codecpar->codec_id    = AV_CODEC_ID_VID2GBA_AUDIO;
         ast->codecpar->sample_rate = m->rate;
         av_channel_layout_default(&ast->codecpar->ch_layout, 1);
+        ast->codecpar->block_align = V2G_AUDIO_BLOCK;
         avpriv_set_pts_info(ast, 64, 1, m->rate);
         ast->duration = m->audio_samples;
         m->audio_idx  = ast->index;

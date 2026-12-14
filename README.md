@@ -34,6 +34,7 @@ your computer.
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
 | GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | ✅ (`encode.py gba_vx`: replaces one movie of a retail cartridge you supply) | ✅ |
 | GBA vid2gba | `.gba` | Game Boy Advance (ROMs written by [vid2gba](https://github.com/BrandonKowalski/vid2gba)) | - | ✅ (video and audio, `-video N` picks one of several; see `doc/vid2gba.md`) |
+| GBA VMKFS carts | `.gba` | Game Boy Advance (ROMs of gba-video-maker and GBAVideoGenerator) | - | ✅ (video and audio, `-entry N`; see `doc/gbavmk.md`) |
 | iQue AV Centre | `.gba` | Game Boy Advance (iQue AV Centre ROM) | - | ✅ (name the format: `-f iqueav`; see `doc/iqueav.md`) |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
@@ -265,7 +266,7 @@ rest of the ROM and the refusal of other cartridges. Unlike the other GBA encode
 been run on a player: `tools/gba_video/mgba_vram_match.py` plays the patched cartridge in mGBA and
 finds each VRAM picture it dumps among the decoder's frames (they matched exactly, through key and
 delta pictures and the held tail).
-Decode-only inputs (the FVMV, GBA Mobiclip v1, vid2gba, iQue AV Centre and CaimansPro GBA Video cartridge families, the VX++ read-back above,
+Decode-only inputs (the FVMV, GBA Mobiclip v1, vid2gba, VMKFS, iQue AV Centre and CaimansPro GBA Video cartridge families, the VX++ read-back above,
 MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
 `encode.py decode <file>`. Series-3 TiVo
