@@ -208,6 +208,9 @@ static av_cold int fastaudio_close(AVCodecContext *avctx)
 }
 
 #include "encode.h"
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+#include <arm_neon.h>
+#endif
 
 /*
  * The encoder is the one of koori0831's MoflexTool, operation for operation,
@@ -252,18 +255,31 @@ static void fa_put_bits(uint32_t *words, int *pos, int bits, unsigned value)
 /* What the decoder makes of n excitation samples, in place. */
 static void fa_synthesize(ChannelItems *ch, const float m[8], float *buf, int n)
 {
+    float f0 = ch->f[0], f1 = ch->f[1], f2 = ch->f[2], f3 = ch->f[3];
+    float f4 = ch->f[4], f5 = ch->f[5], f6 = ch->f[6], f7 = ch->f[7];
+    float last = ch->last;
+    const float m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+    const float m4 = m[4], m5 = m[5], m6 = m[6], m7 = m[7];
+
     for (int i = 0; i < n; i++) {
         float x = buf[i];
 
-        for (int j = 0; j < 8; j++) {
-            x -= m[j] * ch->f[j];
-            ch->f[j] += m[j] * x;
-        }
-        memmove(&ch->f[0], &ch->f[1], sizeof(float) * 7);
-        ch->f[7] = x;
-        ch->last = x + ch->last * 0.86f;
-        buf[i] = ch->last * 2.f;
+        x -= m0 * f0; f0 += m0 * x;
+        x -= m1 * f1; f1 += m1 * x;
+        x -= m2 * f2; f2 += m2 * x;
+        x -= m3 * f3; f3 += m3 * x;
+        x -= m4 * f4; f4 += m4 * x;
+        x -= m5 * f5; f5 += m5 * x;
+        x -= m6 * f6; f6 += m6 * x;
+        x -= m7 * f7; f7 += m7 * x;
+        f0 = f1; f1 = f2; f2 = f3; f3 = f4;
+        f4 = f5; f5 = f6; f6 = f7; f7 = x;
+        last = x + last * 0.86f;
+        buf[i] = last * 2.f;
     }
+    ch->f[0] = f0; ch->f[1] = f1; ch->f[2] = f2; ch->f[3] = f3;
+    ch->f[4] = f4; ch->f[5] = f5; ch->f[6] = f6; ch->f[7] = f7;
+    ch->last = last;
 }
 
 /* Reflection coefficients of the autocorrelation r[0..FA_ORDER]. */
@@ -288,50 +304,70 @@ static void fa_levinson(const double *r, double *k)
     }
 }
 
-/* Solve (A + eps I) x = b for a symmetric positive definite A. */
-static void fa_solve(double A[FA_PULSES][FA_PULSES], const double *b, double *x)
+#define FA_PULSES_PAD 24    /* padded stride for SIMD-friendly 21-element rows */
+
+typedef struct FAPadGram {
+    double G[FA_PULSES][FA_PULSES_PAD];
+    double L[FA_PULSES][FA_PULSES_PAD];
+    double inv_L[FA_PULSES];
+    double inv_Gjj[FA_PULSES];
+} FAPadGram;
+
+/* Cholesky factor (A + eps I) once per pad, and solve L L' x = b. */
+static void fa_factor(FAPadGram *pg)
 {
-    double L[FA_PULSES][FA_PULSES], y[FA_PULSES];
     double trace = 0, eps;
 
     for (int i = 0; i < FA_PULSES; i++)
-        trace += A[i][i];
+        trace += pg->G[i][i];
     eps = 1e-9 * trace / FA_PULSES + 1e-30;
-    for (int i = 0; i < FA_PULSES; i++)
+    for (int i = 0; i < FA_PULSES; i++) {
         for (int j = 0; j <= i; j++) {
-            double s = A[i][j] + (i == j ? eps : 0);
+            double s = pg->G[i][j] + (i == j ? eps : 0);
 
             for (int k = 0; k < j; k++)
-                s -= L[i][k] * L[j][k];
-            L[i][j] = i == j ? sqrt(FFMAX(s, 1e-300)) : s / L[j][j];
+                s -= pg->L[i][k] * pg->L[j][k];
+            if (i == j) {
+                double d = sqrt(FFMAX(s, 1e-300));
+                pg->L[i][i] = d;
+                pg->inv_L[i] = 1.0 / d;
+            } else {
+                pg->L[i][j] = s * pg->inv_L[j];
+            }
         }
+        pg->inv_Gjj[i] = pg->G[i][i] > 0 ? 1.0 / pg->G[i][i] : 0.0;
+    }
+}
+
+static void fa_solve_factored(const FAPadGram *pg, const double *b, double *x)
+{
+    double y[FA_PULSES];
+
     for (int i = 0; i < FA_PULSES; i++) {
         double s = b[i];
 
         for (int k = 0; k < i; k++)
-            s -= L[i][k] * y[k];
-        y[i] = s / L[i][i];
+            s -= pg->L[i][k] * y[k];
+        y[i] = s * pg->inv_L[i];
     }
     for (int i = FA_PULSES - 1; i >= 0; i--) {
         double s = y[i];
 
         for (int k = i + 1; k < FA_PULSES; k++)
-            s -= L[k][i] * x[k];
-        x[i] = s / L[i][i];
+            s -= pg->L[k][i] * x[k];
+        x[i] = s * pg->inv_L[i];
     }
 }
 
 /* Starting point, gain and levels of the pulses whose response comes
- * closest to target.  h is the response to one pulse; corr[d][n] the sum of
- * h[i] * h[i + 3 * d] over the first n samples, which is the product of the
- * responses to two pulses d places apart where the later one has n samples
- * left in the group. */
-static void fa_search_group(const float *h, double (*corr)[FA_GROUP + 1],
+ * closest to target.  pg[pad] holds the pre-factored Gram matrix for each
+ * starting point. */
+static void fa_search_group(const float *h, const FAPadGram pg[4],
                             const float *gain_tab, const double *target,
                             int *best_pad, int *best_gain, int best_levels[FA_PULSES])
 {
     double best_err = DBL_MAX;
-    double G[FA_PULSES][FA_PULSES], b[FA_PULSES], amp[FA_PULSES], gq[FA_PULSES];
+    double b[FA_PULSES], amp[FA_PULSES], gq[FA_PULSES_PAD];
     int q[FA_PULSES];
 
     *best_pad = *best_gain = 0;
@@ -339,6 +375,7 @@ static void fa_search_group(const float *h, double (*corr)[FA_GROUP + 1],
         best_levels[j] = 4;
 
     for (int pad = 0; pad < 4; pad++) {
+        const FAPadGram *p = &pg[pad];
         double peak = 0;
         int g0 = 0;
 
@@ -349,10 +386,8 @@ static void fa_search_group(const float *h, double (*corr)[FA_GROUP + 1],
             for (int n = pj; n < FA_GROUP; n++)
                 sum += h[n - pj] * target[n];
             b[j] = sum;
-            for (int l = j; l < FA_PULSES; l++)
-                G[j][l] = G[l][j] = corr[l - j][FA_GROUP - pad - 3 * l];
         }
-        fa_solve(G, b, amp);
+        fa_solve_factored(p, b, amp);
         for (int j = 0; j < FA_PULSES; j++)
             peak = FFMAX(peak, fabs(amp[j]));
         while (g0 < 63 && gain_tab[g0] * 7 < peak)
@@ -360,44 +395,67 @@ static void fa_search_group(const float *h, double (*corr)[FA_GROUP + 1],
 
         for (int gi = FFMAX(0, g0 - 4); gi <= FFMIN(63, g0 + 3); gi++) {
             const double gain = gain_tab[gi];
+            const double inv_gain = 1.0 / gain;
+            double u[FA_PULSES_PAD] = { 0 };
+            double bg[FA_PULSES];
             double err = 0;
 
-            for (int j = 0; j < FA_PULSES; j++)
-                q[j] = av_clip(lrint((amp[j] / gain + 7) / 2), 0, 7);
+            for (int j = 0; j < FA_PULSES; j++) {
+                q[j] = av_clip(lrint((amp[j] * inv_gain + 7) * 0.5), 0, 7);
+                u[j] = 2 * q[j] - 7;
+                bg[j] = b[j] * inv_gain;
+            }
             /* the error of levels u = 2q - 7 is g^2 u'Gu - 2 g u'b */
             for (int j = 0; j < FA_PULSES; j++) {
+                const double *row = p->G[j];
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+                float64x2_t acc0 = vdupq_n_f64(0.0);
+                float64x2_t acc1 = vdupq_n_f64(0.0);
+                for (int l = 0; l < 20; l += 4) {
+                    acc0 = vaddq_f64(acc0, vmulq_f64(vld1q_f64(row + l),     vld1q_f64(u + l)));
+                    acc1 = vaddq_f64(acc1, vmulq_f64(vld1q_f64(row + l + 2), vld1q_f64(u + l + 2)));
+                }
+                gq[j] = vaddvq_f64(vaddq_f64(acc0, acc1)) + row[20] * u[20];
+#else
                 double sum = 0;
-
                 for (int l = 0; l < FA_PULSES; l++)
-                    sum += G[j][l] * (2 * q[l] - 7);
+                    sum += row[l] * u[l];
                 gq[j] = sum;
+#endif
             }
-            for (int pass = 0; pass < 3; pass++)
+            for (int pass = 0; pass < 3; pass++) {
+                int changed = 0;
                 for (int j = 0; j < FA_PULSES; j++) {
-                    const int u0 = 2 * q[j] - 7;
-                    double best_delta = 0;
-                    int best_u = u0;
+                    const int u0 = (int)u[j];
+                    const double u_opt = u0 + (bg[j] - gq[j]) * p->inv_Gjj[j];
+                    const int best_q = av_clip(lrint((u_opt + 7.0) * 0.5), 0, 7);
+                    const int best_u = 2 * best_q - 7;
 
-                    for (int u = -7; u <= 7; u += 2) {
-                        const int d = u - u0;
-                        const double delta = -2 * gain * d * b[j] +
-                                             gain * gain * (2 * d * gq[j] + d * d * G[j][j]);
-
-                        if (d && delta < best_delta) {
-                            best_delta = delta;
-                            best_u     = u;
-                        }
-                    }
                     if (best_u != u0) {
-                        const int d = best_u - u0;
-
+                        const double d = best_u - u0;
+                        const double *row = p->G[j];
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+                        const float64x2_t dv = vdupq_n_f64(d);
+                        for (int l = 0; l < 20; l += 4) {
+                            vst1q_f64(gq + l,     vaddq_f64(vld1q_f64(gq + l),     vmulq_f64(vld1q_f64(row + l),     dv)));
+                            vst1q_f64(gq + l + 2, vaddq_f64(vld1q_f64(gq + l + 2), vmulq_f64(vld1q_f64(row + l + 2), dv)));
+                        }
+                        gq[20] += row[20] * d;
+#else
                         for (int l = 0; l < FA_PULSES; l++)
-                            gq[l] += G[l][j] * d;
-                        q[j] = (best_u + 7) / 2;
+                            gq[l] += row[l] * d;
+#endif
+                        q[j] = best_q;
+                        u[j] = best_u;
+                        changed = 1;
                     }
                 }
+                if (!changed)
+                    break;
+            }
             for (int j = 0; j < FA_PULSES; j++)
-                err += -2 * gain * (2 * q[j] - 7) * b[j] + gain * gain * (2 * q[j] - 7) * gq[j];
+                err += u[j] * (gain * gq[j] - 2.0 * b[j]);
+            err *= gain;
             if (err < best_err) {
                 best_err   = err;
                 *best_pad  = pad;
@@ -415,6 +473,7 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
     float x[FA_HISTORY + 256 + FA_LOOKAHEAD], m[8], h[FA_GROUP];
     double win[FA_WINDOW], r[FA_ORDER + 1], refl[FA_ORDER];
     double corr[FA_PULSES][FA_GROUP + 1];
+    FAPadGram pg[4];
     int idx[8], gains[4], pads[4], levels[4][FA_PULSES];
     uint32_t words[10] = { 0 };
     ChannelItems impulse = { { 0 } };
@@ -469,6 +528,12 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
             corr[d][i + 1] = corr[d][i] + product;
         }
     }
+    for (int pad = 0; pad < 4; pad++) {
+        for (int j = 0; j < FA_PULSES; j++)
+            for (int l = j; l < FA_PULSES; l++)
+                pg[pad].G[j][l] = pg[pad].G[l][j] = corr[l - j][FA_GROUP - pad - 3 * l];
+        fa_factor(&pg[pad]);
+    }
 
     for (int g = 0; g < 4; g++) {
         const float *in = x + FA_HISTORY + g * FA_GROUP;
@@ -483,7 +548,7 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
             const float left = in[i] - buf[i];
             target[i] = left;
         }
-        fa_search_group(h, corr, s->gain, target, &pads[g], &gains[g], levels[g]);
+        fa_search_group(h, pg, s->gain, target, &pads[g], &gains[g], levels[g]);
 
         memset(buf, 0, sizeof(buf));
         gain = s->gain[gains[g]];

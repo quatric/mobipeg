@@ -4,6 +4,7 @@ import os
 import sys
 import subprocess
 import glob
+import json
 import argparse
 import math
 import shlex
@@ -452,27 +453,36 @@ def preprocess_input(inp, outdir):
     return intermediate
 
 
-def probe_duration(inp):
-    """Return the video stream duration in seconds, or None if it can't be read."""
+_PROBE_CACHE = {}
+
+
+def _probe_info(inp):
+    """Run ffprobe once per input path and cache format + stream metadata."""
+    key = os.path.abspath(inp)
+    if key in _PROBE_CACHE:
+        return _PROBE_CACHE[key]
     try:
         p = subprocess.run(
             [FFPROBE, "-v", "error"]
             + input_fmt(inp)
-            + [
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "format=duration",
-                "-of",
-                "default=nk=1:nw=1",
-                inp,
-            ],
+            + ["-show_format", "-show_streams", "-of", "json", inp],
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
         )
-        return float(p.stdout.strip())
+        data = json.loads(p.stdout) if p.returncode == 0 and p.stdout else {}
+    except Exception:
+        data = {}
+    _PROBE_CACHE[key] = data
+    return data
+
+
+def probe_duration(inp):
+    """Return the video stream duration in seconds, or None if it can't be read."""
+    try:
+        dur = _probe_info(inp).get("format", {}).get("duration")
+        return float(dur) if dur is not None else None
     except Exception:
         return None
 
@@ -726,26 +736,12 @@ def detect_moflex_block_size(inp):
 def probe_fps(inp):
     """Return the source average frame rate as a float, or None."""
     try:
-        p = subprocess.run(
-            [FFPROBE, "-v", "error"]
-            + input_fmt(inp)
-            + [
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "stream=r_frame_rate",
-                "-of",
-                "default=nk=1:nw=1",
-                inp,
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        num, den = p.stdout.strip().split("/")
-        den = float(den)
-        return float(num) / den if den else None
+        for st in _probe_info(inp).get("streams", []):
+            if st.get("codec_type") == "video":
+                num, den = st["r_frame_rate"].split("/")
+                den = float(den)
+                return float(num) / den if den else None
+        return None
     except Exception:
         return None
 
@@ -839,13 +835,13 @@ def encode_chunked(chunk_cmd, workdir, ext, n_chunks, jobs):
     return listfile
 
 
-def plan_chunks(inp, jobs, out_fps, lo, hi, unit):
+def plan_chunks(inp, jobs, out_fps, lo, hi, unit, min_dur=0.0):
     """(n_chunks, chunk_frames) for a chunked encode, or None to encode in
     one piece.  Chunks run lo..hi seconds, as near dur / jobs as that
     allows, and are a whole number of `unit` frames (the keyframe interval
     the chunks are cut on)."""
     dur = probe_duration(inp)
-    if not dur or not out_fps:
+    if not dur or not out_fps or dur < min_dur:
         return None
     target = min(hi, max(lo, dur / jobs))
     if dur < 2 * target:
@@ -932,23 +928,11 @@ CHUNK_AUDIO = "audio.mka"
 def probe_audio_rate(inp):
     """Return the first audio stream's sample rate, or 0 if it can't be read."""
     try:
-        p = subprocess.run(
-            [FFPROBE, "-v", "error"]
-            + input_fmt(inp)
-            + [
-                "-select_streams",
-                "a:0",
-                "-show_entries",
-                "stream=sample_rate",
-                "-of",
-                "default=nk=1:nw=1",
-            ]
-            + [inp],
-            capture_output=True,
-            text=True,
-        )
-        return int(p.stdout.split()[0])
-    except (OSError, ValueError, IndexError):
+        for st in _probe_info(inp).get("streams", []):
+            if st.get("codec_type") == "audio" and st.get("sample_rate"):
+                return int(st["sample_rate"])
+        return 0
+    except (OSError, ValueError, IndexError, TypeError):
         return 0
 
 
@@ -962,15 +946,10 @@ def bink_audio_rate(inp, want=0):
 
 def probe_has_audio(inp):
     """True if inp has an audio stream."""
-    p = subprocess.run(
-        [FFPROBE, "-v", "error"]
-        + input_fmt(inp)
-        + ["-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"]
-        + [inp],
-        capture_output=True,
-        text=True,
+    return any(
+        st.get("codec_type") == "audio"
+        for st in _probe_info(inp).get("streams", [])
     )
-    return bool(p.stdout.strip())
 
 
 def join_chunks_copy(chunk_list, container, run_cmd):
@@ -3631,8 +3610,15 @@ def main():
             and not (fmt == "mods" and audio == "fastaudio")
         ):
             lo, hi, unit = shape
+            min_dur = (
+                120.0
+                if fmt == "mods"
+                else 90.0
+                if fmt in ("mo", "moflex", "smoflex", "super_moflex")
+                else 0.0
+            )
             out_fps = output_fps(inp, fmt, fps_ovr)
-            plan = plan_chunks(inp, jobs, out_fps, lo, hi, unit or chunk_unit)
+            plan = plan_chunks(inp, jobs, out_fps, lo, hi, unit or chunk_unit, min_dur)
             if plan:
                 topos_aud_opts = None
                 if fmt in TOPOS_FORMATS and audio != "none":

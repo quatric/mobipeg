@@ -66,6 +66,9 @@
 #include "avcodec.h"
 #include "codec_internal.h"
 #include "encode.h"
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+#include <arm_neon.h>
+#endif
 
 #define AFRAME_SAMPLES 128
 #define NUM_PULSES     42        /* packing mode 0: densest grid */
@@ -175,6 +178,10 @@ typedef struct VXAudioEncContext {
      * the game's per-keyframe reset. */
     int64_t *kf_periods;
     int      kf_n;
+
+    /* Pre-encoded buffer when GOP-level parallel encoding is used */
+    uint8_t *gop_out;
+    int      gop_encoded;
 } VXAudioEncContext;
 
 static int vxa_is_kf_period(const VXAudioEncContext *s, int64_t bi);
@@ -218,24 +225,110 @@ static inline int qs16(double v)
 
 /* ---------- 3-stage residual VQ training (k-means) ---------- */
 
-static void kmeans64(double (*data)[8], int64_t nv, int16_t out[VQN][8])
+static int vq_nearest_f64(const double cen[VQN][8], const double half_n2[VQN], const double t[8])
 {
-    double cen[VQN][8];
+    int bi = 0;
+#if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
+    const float64x2_t t0 = vld1q_f64(t);
+    const float64x2_t t1 = vld1q_f64(t + 2);
+    const float64x2_t t2 = vld1q_f64(t + 4);
+    const float64x2_t t3 = vld1q_f64(t + 6);
+    double best = 1e30;
+    for (int v = 0; v < VQN; v += 4) {
+        for (int k = 0; k < 4; k++) {
+            const double *c = cen[v + k];
+            float64x2_t a0 = vmulq_f64(t0, vld1q_f64(c));
+            float64x2_t a1 = vmulq_f64(t1, vld1q_f64(c + 2));
+            a0 = vfmaq_f64(a0, t2, vld1q_f64(c + 4));
+            a1 = vfmaq_f64(a1, t3, vld1q_f64(c + 6));
+            double d = half_n2[v + k] - vaddvq_f64(vaddq_f64(a0, a1));
+            if (d < best) { best = d; bi = v + k; }
+        }
+    }
+#else
+    double best = 1e30;
+    for (int v = 0; v < VQN; v++) {
+        double dot = 0;
+        for (int j = 0; j < 8; j++) dot += t[j] * cen[v][j];
+        double d = half_n2[v] - dot;
+        if (d < best) { best = d; bi = v; }
+    }
+#endif
+    return bi;
+}
+
+typedef struct KMeansJob {
+    double (*data)[8];
+    int64_t nv;
+    double (*cen)[8];
+    double *half_n2;
+    double (*tsum)[VQN][8];
+    int64_t (*tcnt)[VQN];
+    int nb_jobs;
+} KMeansJob;
+
+static int kmeans64_job(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
+{
+    KMeansJob *j = arg;
+    int64_t start = (int64_t)jobnr * j->nv / j->nb_jobs;
+    int64_t end   = (int64_t)(jobnr + 1) * j->nv / j->nb_jobs;
+    double (*sum)[8] = j->tsum[threadnr];
+    int64_t *cnt     = j->tcnt[threadnr];
+
+    for (int64_t i = start; i < end; i++) {
+        int bv = vq_nearest_f64(j->cen, j->half_n2, j->data[i]);
+        for (int k = 0; k < 8; k++) sum[bv][k] += j->data[i][k];
+        cnt[bv]++;
+    }
+    return 0;
+}
+
+static void kmeans64(AVCodecContext *avctx, double (*data)[8], int64_t nv, int16_t out[VQN][8])
+{
+    double cen[VQN][8], half_n2[VQN];
+    const int nthr = (avctx->active_thread_type & FF_THREAD_SLICE) ? FFMAX(avctx->thread_count, 1) : 1;
+    const int parallel = nthr > 1 && nv >= 512;
+    double (*tsum)[VQN][8] = NULL;
+    int64_t (*tcnt)[VQN] = NULL;
+
+    if (parallel) {
+        tsum = av_calloc(nthr, sizeof(*tsum));
+        tcnt = av_calloc(nthr, sizeof(*tcnt));
+    }
+
     for (int v = 0; v < VQN; v++)
         for (int j = 0; j < 8; j++)
             cen[v][j] = nv ? data[(int64_t)v * nv / VQN][j] : 0;
+
     for (int it = 0; it < 18; it++) {
         double sum[VQN][8] = {{0}};
         int64_t cnt[VQN] = {0};
-        for (int64_t i = 0; i < nv; i++) {
-            double best = 1e30; int bv = 0;
-            for (int v = 0; v < VQN; v++) {
-                double d = 0;
-                for (int j = 0; j < 8; j++) { double e = data[i][j] - cen[v][j]; d += e * e; }
-                if (d < best) { best = d; bv = v; }
+
+        for (int v = 0; v < VQN; v++) {
+            double s = 0;
+            for (int j = 0; j < 8; j++) s += cen[v][j] * cen[v][j];
+            half_n2[v] = 0.5 * s;
+        }
+
+        if (tsum && tcnt) {
+            KMeansJob job = {
+                .data = data, .nv = nv, .cen = cen, .half_n2 = half_n2,
+                .tsum = tsum, .tcnt = tcnt, .nb_jobs = nthr * 2,
+            };
+            memset(tsum, 0, nthr * sizeof(*tsum));
+            memset(tcnt, 0, nthr * sizeof(*tcnt));
+            avctx->execute2(avctx, kmeans64_job, &job, NULL, job.nb_jobs);
+            for (int t = 0; t < nthr; t++)
+                for (int v = 0; v < VQN; v++) {
+                    cnt[v] += tcnt[t][v];
+                    for (int j = 0; j < 8; j++) sum[v][j] += tsum[t][v][j];
+                }
+        } else {
+            for (int64_t i = 0; i < nv; i++) {
+                int bv = vq_nearest_f64(cen, half_n2, data[i]);
+                for (int j = 0; j < 8; j++) sum[bv][j] += data[i][j];
+                cnt[bv]++;
             }
-            for (int j = 0; j < 8; j++) sum[bv][j] += data[i][j];
-            cnt[bv]++;
         }
         for (int v = 0; v < VQN; v++)
             if (cnt[v])
@@ -244,6 +337,8 @@ static void kmeans64(double (*data)[8], int64_t nv, int16_t out[VQN][8])
     for (int v = 0; v < VQN; v++)
         for (int j = 0; j < 8; j++)
             out[v][j] = (int16_t)qs16(cen[v][j]);
+    av_free(tsum);
+    av_free(tcnt);
 }
 
 static int vq_nearest(const int16_t cb[VQN][8], const double t[8])
@@ -392,10 +487,38 @@ static double run_aframe(VXAChan *c, int pfo, int smi, const int idx[3],
 
 /* ---------- training over the buffered stream ---------- */
 
+typedef struct ParcorJob {
+    VXAudioEncContext *s;
+    int c;
+    int sample_rate;
+    int nb_jobs;
+} ParcorJob;
+
+static int parcor_job(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
+{
+    ParcorJob *j = arg;
+    VXAudioEncContext *s = j->s;
+    int64_t start = (int64_t)jobnr * s->nblk / j->nb_jobs;
+    int64_t end   = (int64_t)(jobnr + 1) * s->nblk / j->nb_jobs;
+
+    for (int64_t b = start; b < end; b++) {
+        int16_t blk[AFRAME_SAMPLES] = {0};
+        int64_t off = b * AFRAME_SAMPLES;
+        int n = (int)FFMIN(AFRAME_SAMPLES, s->nsamp - off);
+        double k[8];
+        if (n > 0) memcpy(blk, s->buf[j->c] + off, n * sizeof(int16_t));
+        parcor_block(blk, AFRAME_SAMPLES, j->sample_rate, k);
+        for (int i = 0; i < 8; i++)
+            s->pcd[b][j->c][i] = qs16(k[i] * 32768.0);
+    }
+    return 0;
+}
+
 static int train(AVCodecContext *avctx)
 {
     VXAudioEncContext *s = avctx->priv_data;
     int64_t nblk = (s->nsamp + AFRAME_SAMPLES - 1) / AFRAME_SAMPLES;
+    const int nthr = (avctx->active_thread_type & FF_THREAD_SLICE) ? FFMAX(avctx->thread_count, 1) : 1;
     double (*d)[8] = NULL;
     int ret = 0;
 
@@ -409,15 +532,12 @@ static int train(AVCodecContext *avctx)
     for (int c = 0; c < s->nch; c++) {
         VXAChan *ch = &s->ch[c];
 
-        for (int64_t b = 0; b < nblk; b++) {
-            int16_t blk[AFRAME_SAMPLES] = {0};
-            int64_t off = b * AFRAME_SAMPLES;
-            int n = (int)FFMIN(AFRAME_SAMPLES, s->nsamp - off);
-            double k[8];
-            if (n > 0) memcpy(blk, s->buf[c] + off, n * sizeof(int16_t));
-            parcor_block(blk, AFRAME_SAMPLES, avctx->sample_rate, k);
-            for (int j = 0; j < 8; j++)
-                s->pcd[b][c][j] = qs16(k[j] * 32768.0);
+        if (nthr > 1 && nblk >= 256) {
+            ParcorJob pj = { .s = s, .c = c, .sample_rate = avctx->sample_rate, .nb_jobs = nthr * 2 };
+            avctx->execute2(avctx, parcor_job, &pj, NULL, pj.nb_jobs);
+        } else {
+            ParcorJob pj = { .s = s, .c = c, .sample_rate = avctx->sample_rate, .nb_jobs = 1 };
+            parcor_job(avctx, &pj, 0, 0);
         }
 
         for (int j = 0; j < 8; j++) ch->base[j] = s->pcd[0][c][j];
@@ -427,19 +547,19 @@ static int train(AVCodecContext *avctx)
             for (int64_t t = 0; t < nd; t++)
                 for (int j = 0; j < 8; j++)
                     d[t][j] = s->pcd[t + 1][c][j] - s->pcd[t][c][j];
-            kmeans64(d, nd, ch->vq[0]);
+            kmeans64(avctx, d, nd, ch->vq[0]);
             memset(ch->vq[0][0], 0, sizeof(ch->vq[0][0]));
             for (int64_t t = 0; t < nd; t++) {
                 int i0 = vq_nearest(ch->vq[0], d[t]);
                 for (int j = 0; j < 8; j++) d[t][j] -= ch->vq[0][i0][j];
             }
-            kmeans64(d, nd, ch->vq[1]);
+            kmeans64(avctx, d, nd, ch->vq[1]);
             memset(ch->vq[1][0], 0, sizeof(ch->vq[1][0]));
             for (int64_t t = 0; t < nd; t++) {
                 int i1 = vq_nearest(ch->vq[1], d[t]);
                 for (int j = 0; j < 8; j++) d[t][j] -= ch->vq[1][i1][j];
             }
-            kmeans64(d, nd, ch->vq[2]);
+            kmeans64(avctx, d, nd, ch->vq[2]);
             memset(ch->vq[2][0], 0, sizeof(ch->vq[2][0]));
         }
     }
@@ -556,10 +676,12 @@ static av_unused void vxa_search_group_c(const VXASearch *q, VXAGroup *g, double
 static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
 {
     int32_t hist[8 + AFRAME_SAMPLES][VXA_LANES];
-    float64x2_t err[VXA_LANES / 2], scale_d[VXA_LANES / 2];
+    int64x2_t err[VXA_LANES / 2];
+    float64x2_t scale_d[VXA_LANES / 2];
     int32x4_t scale[VXA_LANES / 4];
     const float64x2_t seven_d = vdupq_n_f64(7.0), half_d = vdupq_n_f64(0.5);
-    const float64x2_t bound_d = vdupq_n_f64(bound);
+    const int64_t bound_i = (bound >= (double)INT64_MAX) ? INT64_MAX : (int64_t)floor(bound);
+    const int64x2_t bound_v = vdupq_n_s64(bound_i);
     const int32x4_t seven = vdupq_n_s32(7), zero = vdupq_n_s32(0);
     int next = g->pad, k = 0;
 
@@ -572,17 +694,15 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
         scale_d[2 * v]     = vcvtq_f64_s64(vmovl_s32(vget_low_s32(scale[v])));
         scale_d[2 * v + 1] = vcvtq_f64_s64(vmovl_high_s32(scale[v]));
     }
-    /* unused lanes start out, and so stay, beyond any bound */
     for (int l = 0; l < VXA_LANES; l += 2) {
-        const double e[2] = { l < g->n ? 0 : INFINITY, l + 1 < g->n ? 0 : INFINITY };
-        err[l / 2] = vld1q_f64(e);
+        const int64_t e[2] = { l < g->n ? 0 : INT64_MAX, l + 1 < g->n ? 0 : INT64_MAX };
+        err[l / 2] = vld1q_s64(e);
     }
 
     for (int i = 0; i < AFRAME_SAMPLES; i++) {
         const int *inf = q->quarters[i >> 5];
         const int32_t *bl = g->baseline + i * VXA_BL_STRIDE;
         const int32x4_t t = vdupq_n_s32(q->target[i]);
-        const float64x2_t t_d = vdupq_n_f64(q->target[i]);
         const int place = i == next;
         int32x4_t c[8];
 
@@ -592,8 +712,7 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
 
         for (int v = 0; v < VXA_LANES / 4; v++) {
             int64x2_t lo = vdupq_n_s64(0), hi = vdupq_n_s64(0);
-            int32x4_t pulse = vld1q_s32(bl + 4 * v), sample;
-            float64x2_t d0, d1;
+            int32x4_t pulse = vld1q_s32(bl + 4 * v), sample, d;
 
             for (int j = 7; j >= 0; j--) {
                 const int32x4_t x = vld1q_s32(hist[i + 7 - j] + 4 * v);
@@ -620,26 +739,27 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
                                   vshrn_n_s64(vaddq_s64(hi, vshll_high_n_s32(pulse, 14)), 14));
             vst1q_s32(hist[8 + i] + 4 * v, sample);
 
-            d0 = vsubq_f64(vcvtq_f64_s64(vmovl_s32(vget_low_s32(sample))), t_d);
-            d1 = vsubq_f64(vcvtq_f64_s64(vmovl_high_s32(sample)), t_d);
-            err[2 * v]     = vfmaq_f64(err[2 * v],     d0, d0);
-            err[2 * v + 1] = vfmaq_f64(err[2 * v + 1], d1, d1);
+            d = vsubq_s32(sample, t);
+            err[2 * v]     = vmlal_s32(err[2 * v],     vget_low_s32(d), vget_low_s32(d));
+            err[2 * v + 1] = vmlal_high_s32(err[2 * v + 1], d, d);
         }
 
         if (place)
             next = ++k < NUM_PULSES ? i + PULSE_DISTANCE : -1;
 
         if ((i & 7) == 7) {
-            uint64x2_t dead = vcgtq_f64(err[0], bound_d);
+            uint64x2_t dead = vcgtq_s64(err[0], bound_v);
             for (int l = 1; l < VXA_LANES / 2; l++)
-                dead = vandq_u64(dead, vcgtq_f64(err[l], bound_d));
+                dead = vandq_u64(dead, vcgtq_s64(err[l], bound_v));
             if (vgetq_lane_u64(dead, 0) & vgetq_lane_u64(dead, 1))
                 break;
         }
     }
 
-    for (int l = 0; l < VXA_LANES / 2; l++)
-        vst1q_f64(g->err + 2 * l, err[l]);
+    for (int l = 0; l < g->n; l++)
+        g->err[l] = (double)((const int64_t *)err)[l];
+    for (int l = g->n; l < VXA_LANES; l++)
+        g->err[l] = INFINITY;
 }
 #define vxa_search_group vxa_search_group_neon
 #else
@@ -708,19 +828,16 @@ static void vxa_search_base(VXASearch *q, int pfo, VXAResult *best, double *smi_
 }
 
 /* Lags 0..0x7d for one gain and one grid phase. */
-static int vxa_search_job(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
+static void vxa_search_lags(VXASearch *q, int pad, int si, VXAResult *res)
 {
-    VXAudioEncContext *s = avctx->priv_data;
-    VXASearch *q = &s->search[jobnr / VXA_JOBS];
-    const int si = jobnr % VXA_JOBS / VXA_NUM_PAD;
     VXAGroup g;
     int smi;
 
     if (!q->lagged || si >= q->nb_smi)
-        return 0;
+        return;
     smi = q->smi_order[si];
 
-    g.pad = jobnr % VXA_NUM_PAD;
+    g.pad = pad;
     for (int l = 0; l < VXA_LANES; l++)
         g.scale[l] = q->scale[smi];
     for (int pfo = 0; pfo < 0x7e; pfo += VXA_LANES) {
@@ -728,19 +845,28 @@ static int vxa_search_job(AVCodecContext *avctx, void *arg, int jobnr, int threa
         g.n        = FFMIN(VXA_LANES, 0x7e - pfo);
         for (int l = 0; l < g.n; l++)
             g.cand[l] = VXA_CAND(pfo + l, smi, g.pad);
-        vxa_run_group(q, &g, &q->res[threadnr]);
+        vxa_run_group(q, &g, res);
     }
+}
+
+static int vxa_search_job(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
+{
+    VXAudioEncContext *s = avctx->priv_data;
+    VXASearch *q = &s->search[jobnr / VXA_JOBS];
+    const int si = jobnr % VXA_JOBS / VXA_NUM_PAD;
+    const int pad = jobnr % VXA_NUM_PAD;
+
+    vxa_search_lags(q, pad, si, &q->res[threadnr]);
     return 0;
 }
 
 /* Per-block set-up for channel c: quantize the filter update into idx[], then
  * run the part of the search that is not worth farming out.  Returns the
  * forced-intra flag. */
-static int encode_block_prepare(VXAudioEncContext *s, int c, int64_t bi,
-                                int idx[3])
+static int encode_block_prepare_ch(const VXAudioEncContext *s, VXAChan *ch,
+                                   VXASearch *q, int c, int64_t bi,
+                                   int idx[3])
 {
-    VXAChan *ch = &s->ch[c];
-    VXASearch *q = &s->search[c];
     int64_t off = bi * AFRAME_SAMPLES;
     int n = (int)FFMIN(AFRAME_SAMPLES, s->nsamp - off);
     int intra = !ch->have_prev || (s->kf_n && vxa_is_kf_period(s, bi));
@@ -845,11 +971,9 @@ static int encode_block_prepare(VXAudioEncContext *s, int c, int64_t bi,
 }
 
 /* Pick the winner, commit it with the exact decoder math and pack the frame. */
-static void encode_block_finish(VXAudioEncContext *s, int c, int intra,
-                                const int idx[3], uint8_t *out20)
+static void encode_block_finish_ch(VXAChan *ch, VXASearch *q, int intra,
+                                   const int idx[3], uint8_t *out20)
 {
-    VXAChan *ch = &s->ch[c];
-    VXASearch *q = &s->search[c];
     const VXAResult *best = NULL;
     int best_pfo = intra ? 0x7f : 0x7e, best_smi = 7, best_pad = 0;
     int best_pv[NUM_PULSES] = {0};
@@ -907,7 +1031,7 @@ static void encode_block(AVCodecContext *avctx, int64_t bi, uint8_t *out)
     int idx[MAX_CH][3], intra[MAX_CH], lagged = 0;
 
     for (int c = 0; c < s->nch; c++) {
-        intra[c] = encode_block_prepare(s, c, bi, idx[c]);
+        intra[c] = encode_block_prepare_ch(s, &s->ch[c], &s->search[c], c, bi, idx[c]);
         lagged  |= s->search[c].lagged;
     }
 
@@ -917,7 +1041,99 @@ static void encode_block(AVCodecContext *avctx, int64_t bi, uint8_t *out)
         avctx->execute2(avctx, vxa_search_job, NULL, NULL, s->nch * VXA_JOBS);
 
     for (int c = 0; c < s->nch; c++)
-        encode_block_finish(s, c, intra[c], idx[c], out + 20 * c);
+        encode_block_finish_ch(&s->ch[c], &s->search[c], intra[c], idx[c], out + 20 * c);
+}
+
+typedef struct VXAGopJob {
+    VXAudioEncContext *s;
+    int64_t *gop_bounds; /* [nb_gops + 1] */
+    int nb_gops;
+    VXASearch *searches; /* [nthr] */
+} VXAGopJob;
+
+static int vxa_gop_job(AVCodecContext *avctx, void *arg, int jobnr, int threadnr)
+{
+    VXAGopJob *job = arg;
+    VXAudioEncContext *s = job->s;
+    const int c = jobnr % s->nch;
+    const int g = jobnr / s->nch;
+    const int64_t start_blk = job->gop_bounds[g];
+    const int64_t end_blk   = job->gop_bounds[g + 1];
+    VXAChan ch = s->ch[c];
+    VXASearch *q = &job->searches[threadnr];
+    VXAResult res;
+
+    ch.have_prev = 0;
+    ch.have_prev2 = 0;
+    if (start_blk > 0) {
+        int64_t off = start_blk * AFRAME_SAMPLES;
+        for (int j = 0; j < 8; j++) {
+            int64_t idx = off - 8 + j;
+            ch.samples_prev[j] = (idx >= 0 && idx < s->nsamp) ? s->buf[c][idx] : 0;
+        }
+    } else {
+        memset(ch.samples_prev, 0, sizeof(ch.samples_prev));
+    }
+    q->nb_res = 1;
+    q->res    = &res;
+
+    for (int64_t bi = start_blk; bi < end_blk; bi++) {
+        int idx[3];
+        int intra = encode_block_prepare_ch(s, &ch, q, c, bi, idx);
+        if (q->lagged) {
+            for (int si = 0; si < q->nb_smi; si++)
+                for (int pad = 0; pad < VXA_NUM_PAD; pad++)
+                    vxa_search_lags(q, pad, si, &res);
+        }
+        encode_block_finish_ch(&ch, q, intra, idx, s->gop_out + (bi * s->nch + c) * 20);
+    }
+    return 0;
+}
+
+static int vxa_encode_all_gops(AVCodecContext *avctx)
+{
+    VXAudioEncContext *s = avctx->priv_data;
+    const int nthr = FFMAX(avctx->thread_count, 1);
+    int64_t *bounds = av_malloc_array(s->kf_n + 2, sizeof(*bounds));
+    VXASearch *searches = av_calloc(nthr, sizeof(*searches));
+    int nb_gops = 0;
+
+    if (!bounds || !searches) {
+        av_free(bounds);
+        av_free(searches);
+        return AVERROR(ENOMEM);
+    }
+
+    bounds[nb_gops++] = 0;
+    for (int i = 0; i < s->kf_n; i++) {
+        int64_t b = s->kf_periods[i];
+        if (b > bounds[nb_gops - 1] && b < s->nblk)
+            bounds[nb_gops++] = b;
+    }
+    bounds[nb_gops] = s->nblk;
+
+    if (nb_gops < 2) {
+        av_free(bounds);
+        av_free(searches);
+        return 0;
+    }
+
+    s->gop_out = av_malloc_array(s->nblk, 20 * s->nch);
+    if (!s->gop_out) {
+        av_free(bounds);
+        av_free(searches);
+        return AVERROR(ENOMEM);
+    }
+
+    VXAGopJob job = {
+        .s = s, .gop_bounds = bounds, .nb_gops = nb_gops, .searches = searches,
+    };
+    avctx->execute2(avctx, vxa_gop_job, &job, NULL, s->nch * nb_gops);
+    s->gop_encoded = 1;
+
+    av_free(bounds);
+    av_free(searches);
+    return 0;
 }
 
 /* ---------- lifecycle ---------- */
@@ -1036,6 +1252,10 @@ static int vxa_encode(AVCodecContext *avctx, AVPacket *pkt,
         av_log(avctx, AV_LOG_INFO,
                "vx audio: trained %d codebook set(s) over %"PRId64" frames\n",
                s->nch, s->nblk);
+        if (s->kf_n >= 2 && (avctx->active_thread_type & FF_THREAD_SLICE) && avctx->thread_count > 1) {
+            if ((ret = vxa_encode_all_gops(avctx)) < 0)
+                return ret;
+        }
     }
     if (s->blk_pos >= s->nblk)
         return 0;
@@ -1043,7 +1263,10 @@ static int vxa_encode(AVCodecContext *avctx, AVPacket *pkt,
     if ((ret = ff_get_encode_buffer(avctx, pkt, 20 * s->nch, 0)) < 0)
         return ret;
 
-    encode_block(avctx, s->blk_pos, pkt->data);
+    if (s->gop_encoded)
+        memcpy(pkt->data, s->gop_out + s->blk_pos * 20 * s->nch, 20 * s->nch);
+    else
+        encode_block(avctx, s->blk_pos, pkt->data);
 
     /* The muxer buffers the whole file (the codebook is trained over the entire
      * stream), so ffmpeg's size/time counters read 0 during the encode. This
@@ -1079,6 +1302,7 @@ static av_cold int vxa_close(AVCodecContext *avctx)
         av_freep(&s->buf[c]);
     av_freep(&s->pcd);
     av_freep(&s->kf_periods);
+    av_freep(&s->gop_out);
     if (s->search)
         for (int c = 0; c < s->nch; c++)
             av_freep(&s->search[c].res);
