@@ -3518,7 +3518,7 @@ def main():
         # The DS bitstream is YCgCo.  The ycgco filter writes what
         # geq=g='(r+2g+b)/4':b='(2g-r-b)/4+128':r='(r-b)/2+128' did, sample
         # for sample, without evaluating an expression per sample.
-        ycgco = "format=gbrp,ycgco,mergeplanes=0x000102:yuv444p,format=yuv420p"
+        ycgco = "format=gbrp,ycgco=yuv420p=1"
         filters.append(ycgco)
     elif fmt == "3ds_camera":
         # The camera's 480x240 pixels are square. Do not preserve a source
