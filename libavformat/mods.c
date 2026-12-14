@@ -78,11 +78,36 @@ typedef struct MODSDemuxContext {
     /* Bytes between the video and the audio of a key frame: an N3 file has a
      * 4-byte word there, an N2 file (the older TWL SDK output) nothing. */
     int key_word;
+    /* PC/phone variant ("MODS" + frame count, no N2/N3 tag): a different
+     * header, and each chunk is [u16 total size][u16 audio blocks][data]. */
+    int pc;
 } MODSDemuxContext;
 
 
+/* The PC/phone files from the Mobiclip Windows tools: "MODS", u32 frame count,
+ * u32 width, u32 height ... u32 frame rate at 0x18. The DS files have a
+ * letter and a digit where the frame count's low bytes are. */
+static int mods_probe_pc(const AVProbeData *p)
+{
+    uint32_t frames, w, h, fps;
+
+    if (p->buf_size < 0x40 || memcmp(p->buf, "MODS", 4) ||
+        (p->buf[4] == 'N' && (p->buf[5] == '2' || p->buf[5] == '3')))
+        return 0;
+    frames = AV_RL32(p->buf + 4);
+    w      = AV_RL32(p->buf + 8);
+    h      = AV_RL32(p->buf + 12);
+    fps    = AV_RL32(p->buf + 0x18);
+    if (!frames || frames > 10000000 || w < 16 || w > 8192 || h < 16 ||
+        h > 8192 || !fps || fps > 240 || AV_RL32(p->buf + 0x1c) != 1)
+        return 0;
+    return AVPROBE_SCORE_MAX - 10;
+}
+
 static int mods_probe(const AVProbeData *p)
 {
+    if (!memcmp(p->buf, "MODS", 4) && mods_probe_pc(p))
+        return mods_probe_pc(p);
     if (memcmp(p->buf, "MODSN3\x0a\x00", 8) && memcmp(p->buf, "MODSN2\x0a\x00", 8))
         return 0;
     if (AV_RB32(p->buf + 8) == 0)
@@ -106,6 +131,34 @@ static int mods_read_header(AVFormatContext *s)
     if (!st)
         return AVERROR(ENOMEM);
 
+    {
+        uint8_t magic[8];
+        int64_t start = avio_tell(pb);
+
+        if (avio_read(pb, magic, 8) != 8)
+            return AVERROR_INVALIDDATA;
+        avio_seek(pb, start, SEEK_SET);
+        m->pc = !(magic[4] == 'N' && (magic[5] == '2' || magic[5] == '3'));
+    }
+
+    if (m->pc) {
+        /* 0x04 frames, 0x08 width, 0x0C height, 0x18/0x1C frame rate
+         * numerator/denominator; the rest is read with the audio below. */
+        avio_skip(pb, 4);
+        st->nb_frames            = avio_rl32(pb);
+        st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+        st->codecpar->codec_id   = AV_CODEC_ID_MOBICLIP;
+        st->codecpar->width      = avio_rl32(pb);
+        st->codecpar->height     = avio_rl32(pb);
+        m->nb_video_frames       = st->nb_frames;
+        avio_skip(pb, 8);
+        fps.num = avio_rl32(pb);
+        fps.den = avio_rl32(pb);
+        if (!fps.num || !fps.den)
+            return AVERROR_INVALIDDATA;
+        avpriv_set_pts_info(st, 64, fps.den, fps.num);
+        m->key_word = 0;
+    } else {
     avio_skip(pb, 5);   /* "MODS" + format id "N2" or "N3" + video codec u16 (=0x0A) */
     m->key_word = avio_r8(pb) == '2' ? 0 : 4;
     avio_skip(pb, 2);
@@ -120,6 +173,7 @@ static int mods_read_header(AVFormatContext *s)
     fps.num = avio_rl32(pb);                    /* 0x14 */
     fps.den = 0x1000000;
     avpriv_set_pts_info(st, 64, fps.den, fps.num);
+    }
 
     /* Header audio descriptor (layout from pleonex/PlayMobic Binary2Mods):
      *   0x18 u16 audio codec   0x1A u16 channels   0x1C u32 sample_rate
@@ -130,13 +184,30 @@ static int mods_read_header(AVFormatContext *s)
      * Audio codec ids: 1=FastAudio(codebook), 2=FastAudio(enhanced),
      *   3=IMA-ADPCM, 4=PCM16, 0=none. */
     {
-        int acodec               = avio_rl16(pb);           /* 0x18: u16 codec type */
-        int ach                  = avio_rl16(pb);           /* 0x1A: u16 channel count */
-        int arate                = avio_rl32(pb);           /* 0x1C */
+        int acodec, ach, arate;
+        uint32_t acodec_info_off;
+
+        if (m->pc) {
+            /* 0x20 sample rate, 0x24 channels, 0x28 audio codec, 0x2C largest
+             * chunk, 0x38 key-frame table offset, 0x3C its entry count. The
+             * frames end where that table starts. */
+            arate  = avio_rl32(pb);
+            ach    = avio_rl32(pb);
+            acodec = avio_rl32(pb) ? 2 : 0;     /* in-frame FastAudio */
+            avio_skip(pb, 4 + 8);
+            m->kf_table_off = avio_rl32(pb);
+            kf_count        = avio_rl32(pb);
+            acodec_info_off = 0;
+            m->frame_data_end = m->kf_table_off;
+        } else {
+        acodec          = avio_rl16(pb);           /* 0x18: u16 codec type */
+        ach             = avio_rl16(pb);           /* 0x1A: u16 channel count */
+        arate           = avio_rl32(pb);           /* 0x1C */
         avio_skip(pb, 4);                          /* 0x20 */
-        uint32_t acodec_info_off = avio_rl32(pb);          /* 0x24 */
-        m->kf_table_off          = avio_rl32(pb);          /* 0x28 */
-        kf_count                 = avio_rl32(pb);          /* 0x2C */
+        acodec_info_off = avio_rl32(pb);           /* 0x24 */
+        m->kf_table_off = avio_rl32(pb);           /* 0x28 */
+        kf_count        = avio_rl32(pb);           /* 0x2C */
+        }
 
         if (acodec > 1 && acodec != 0xFF)
             m->embedded_audio = 1;
@@ -151,8 +222,9 @@ static int mods_read_header(AVFormatContext *s)
          * plausibly AFTER the keyframe table (i.e. after the header area).
          * kf_table_off is unreliable for retail files where it points into
          * the header itself rather than past all frame data. */
-        m->frame_data_end = (acodec_info_off > m->kf_table_off)
-                          ? (int64_t)acodec_info_off : 0;
+        if (!m->pc)
+            m->frame_data_end = (acodec_info_off > m->kf_table_off)
+                              ? (int64_t)acodec_info_off : 0;
 
         if (m->embedded_audio && acodec != 0xFF) {
             /* Our own muxer's in-frame audio (see modsenc.c): one block per
@@ -509,9 +581,19 @@ static int mods_read_packet(AVFormatContext *s, AVPacket *pkt)
         return AVERROR_EOF;
 
     pos = avio_tell(pb);
-    word = avio_rl32(pb);
-    size = word >> 14;
-    flags = word & 0x3FFF;
+    if (m->pc) {
+        /* [u16le total size, itself and the next u16 included][u16be audio blocks] */
+        unsigned total = avio_rl16(pb);
+
+        flags = avio_rb16(pb);        /* audio blocks, big endian */
+        if (total < 4 || avio_feof(pb))
+            return AVERROR_INVALIDDATA;
+        size = total - 4;
+    } else {
+        word = avio_rl32(pb);
+        size = word >> 14;
+        flags = word & 0x3FFF;
+    }
     ret = av_get_packet(pb, pkt, size);
     if (ret < 0)
         return ret;
