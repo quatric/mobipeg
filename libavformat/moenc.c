@@ -324,6 +324,7 @@ typedef struct MoMuxContext {
     /* In-muxer PCM→FastAudio encoder (used when -mo_audio fastaudio and input is PCM_S16LE) */
     AVCodecContext *fa_enc;
     AVFrame        *fa_frame;
+    AVPacket       *fa_pkt;
     int             fa_active; /* 1 if in-muxer fastaudio encoding is active */
 
     /* In-muxer PCM→Vorbis encoder (used when -mo_audio vorbis and input is PCM_S16LE),
@@ -1050,6 +1051,7 @@ static int flush_chunk(AVFormatContext *s)
         if (fa_out) {
             for (int fi = 0; fi < frames_to_encode; fi++) {
                 /* Convert 256 s16 samples per channel → float planar */
+                const float scale = 1.0f / 32768.0f;
                 for (int ch = 0; ch < mo->channels; ch++) {
                     float *dst = (float *)mo->fa_frame->extended_data[ch];
                     for (int n = 0; n < 256; n++) {
@@ -1057,7 +1059,7 @@ static int flush_chunk(AVFormatContext *s)
                         int16_t s = (si < mo->pcm_samples)
                                     ? mo->pcm_buf[si * mo->channels + ch]
                                     : 0;
-                        dst[n] = s / 32768.0f;
+                        dst[n] = s * scale;
                     }
                 }
                 /* the 64 samples after the frame, as far as they are here,
@@ -1068,28 +1070,27 @@ static int flush_chunk(AVFormatContext *s)
                     for (int ch = 0; ch < mo->channels; ch++)
                         for (int n = 0; n < 64 && (fi + 1) * 256 + n < mo->pcm_samples; n++)
                             ahead[ch * 64 + n] =
-                                mo->pcm_buf[((fi + 1) * 256 + n) * mo->channels + ch] / 32768.0f;
+                                mo->pcm_buf[((fi + 1) * 256 + n) * mo->channels + ch] * scale;
                     av_opt_set_bin(mo->fa_enc->priv_data, "lookahead", (const uint8_t *)ahead,
                                    mo->channels * 64 * sizeof(float), 0);
                 }
                 mo->fa_frame->nb_samples = 256;
-                AVPacket *fa_pkt = av_packet_alloc();
-                if (fa_pkt) {
-                    int got = 0;
+                if (!mo->fa_pkt)
+                    mo->fa_pkt = av_packet_alloc();
+                if (mo->fa_pkt) {
                     if (avcodec_send_frame(mo->fa_enc, mo->fa_frame) >= 0 &&
-                        avcodec_receive_packet(mo->fa_enc, fa_pkt) >= 0) {
-                        if (fa_pkt->size > 40 * mo->channels) {
+                        avcodec_receive_packet(mo->fa_enc, mo->fa_pkt) >= 0) {
+                        if (mo->fa_pkt->size > 40 * mo->channels) {
                             av_log(s, AV_LOG_ERROR, "FastAudio packet too large "
-                                   "(%d > %d bytes)\n", fa_pkt->size, 40 * mo->channels);
-                            av_packet_free(&fa_pkt);
+                                   "(%d > %d bytes)\n", mo->fa_pkt->size, 40 * mo->channels);
+                            av_packet_unref(mo->fa_pkt);
                             av_free(fa_out);
                             return AVERROR_BUG;
                         }
-                        memcpy(fa_out + fa_out_len, fa_pkt->data, fa_pkt->size);
-                        fa_out_len += fa_pkt->size;
-                        (void)got;
+                        memcpy(fa_out + fa_out_len, mo->fa_pkt->data, mo->fa_pkt->size);
+                        fa_out_len += mo->fa_pkt->size;
+                        av_packet_unref(mo->fa_pkt);
                     }
-                    av_packet_free(&fa_pkt);
                 }
             }
 
@@ -1697,6 +1698,7 @@ static int mo_write_trailer(AVFormatContext *s)
     av_freep(&mo->ki_kf_offsets);
     av_freep(&mo->ki_kf_frames);
     av_frame_free(&mo->fa_frame);
+    av_packet_free(&mo->fa_pkt);
     avcodec_free_context(&mo->fa_enc);
     av_frame_free(&mo->vorbis_frame);
     avcodec_free_context(&mo->vorbis_enc);
@@ -1718,6 +1720,7 @@ static void mo_deinit(AVFormatContext *s)
     av_freep(&mo->ki_kf_offsets);
     av_freep(&mo->ki_kf_frames);
     av_frame_free(&mo->fa_frame);
+    av_packet_free(&mo->fa_pkt);
     avcodec_free_context(&mo->fa_enc);
     av_frame_free(&mo->vorbis_frame);
     avcodec_free_context(&mo->vorbis_enc);

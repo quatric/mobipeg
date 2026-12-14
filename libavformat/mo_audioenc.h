@@ -32,6 +32,7 @@ typedef struct MobiAudioEnc {
     AVFrame *frame;             /* planar S16P scratch frame for the encoder */
     int frame_size;             /* samples per channel per encoder frame */
     int16_t *buf;               /* buffered interleaved S16 PCM */
+    int pos;                    /* read offset in sample-frames */
     int nsamp;                  /* buffered sample-frames (per channel) */
     int cap;                    /* capacity in sample-frames */
     int draining;               /* set after flush() */
@@ -49,13 +50,14 @@ typedef struct MobiAudioEnc {
 static int mobi_aenc_set_lookahead(MobiAudioEnc *a)
 {
     float ahead[2 * MOBI_FASTAUDIO_LOOKAHEAD] = { 0 };
+    const int16_t *src = a->buf + a->pos * a->channels;
 
     if (a->target != MOBI_AUDIO_FASTAUDIO || a->channels > 2)
         return 0;
     for (int ch = 0; ch < a->channels; ch++)
         for (int n = 0; n < MOBI_FASTAUDIO_LOOKAHEAD && a->frame_size + n < a->nsamp; n++)
             ahead[ch * MOBI_FASTAUDIO_LOOKAHEAD + n] =
-                a->buf[(a->frame_size + n) * a->channels + ch] / 32768.0f;
+                src[(a->frame_size + n) * a->channels + ch] * (1.0f / 32768.0f);
     return av_opt_set_bin(a->enc->priv_data, "lookahead", (const uint8_t *)ahead,
                           a->channels * MOBI_FASTAUDIO_LOOKAHEAD * sizeof(float), 0);
 }
@@ -117,7 +119,13 @@ static int mobi_aenc_init(MobiAudioEnc *a, int target, enum AVCodecID adpcm_id,
 
 static int mobi_aenc_append(MobiAudioEnc *a, const int16_t *inter, int nb_per_ch)
 {
-    int need = a->nsamp + nb_per_ch;
+    if (a->pos > 0 && a->pos + a->nsamp + nb_per_ch > a->cap) {
+        if (a->nsamp > 0)
+            memmove(a->buf, a->buf + a->pos * a->channels,
+                    (size_t)a->nsamp * a->channels * sizeof(int16_t));
+        a->pos = 0;
+    }
+    int need = a->pos + a->nsamp + nb_per_ch;
     if (need > a->cap) {
         int ncap = a->cap ? a->cap * 2 : 4096;
         while (ncap < need) ncap *= 2;
@@ -125,7 +133,7 @@ static int mobi_aenc_append(MobiAudioEnc *a, const int16_t *inter, int nb_per_ch
         if (!nb) return AVERROR(ENOMEM);
         a->buf = nb; a->cap = ncap;
     }
-    memcpy(a->buf + a->nsamp * a->channels, inter,
+    memcpy(a->buf + (a->pos + a->nsamp) * a->channels, inter,
            (size_t)nb_per_ch * a->channels * sizeof(int16_t));
     a->nsamp += nb_per_ch;
     return 0;
@@ -146,10 +154,13 @@ static void mobi_aenc_flush(MobiAudioEnc *a)
 /* Consume `consume` sample-frames from the front of the PCM buffer. */
 static void mobi_aenc_consume(MobiAudioEnc *a, int consume)
 {
-    if (consume >= a->nsamp) { a->nsamp = 0; return; }
-    memmove(a->buf, a->buf + consume * a->channels,
-            (size_t)(a->nsamp - consume) * a->channels * sizeof(int16_t));
-    a->nsamp -= consume;
+    if (consume >= a->nsamp) {
+        a->nsamp = 0;
+        a->pos   = 0;
+    } else {
+        a->pos   += consume;
+        a->nsamp -= consume;
+    }
 }
 
 /*
@@ -171,7 +182,7 @@ static int mobi_aenc_recv(MobiAudioEnc *a, AVPacket *out)
         int bytes = frames * a->channels * (int)sizeof(int16_t);
         if (av_new_packet(out, bytes) < 0)
             return AVERROR(ENOMEM);
-        memcpy(out->data, a->buf, bytes);
+        memcpy(out->data, a->buf + a->pos * a->channels, bytes);
         mobi_aenc_consume(a, frames);
         return 0;
     }
@@ -185,21 +196,33 @@ static int mobi_aenc_recv(MobiAudioEnc *a, AVPacket *out)
         if (a->nsamp >= a->frame_size +
                         (a->wait_lookahead && !a->draining &&
                          a->target == MOBI_AUDIO_FASTAUDIO ? MOBI_FASTAUDIO_LOOKAHEAD : 0)) {
+            const int16_t *src = a->buf + a->pos * a->channels;
             /* Deinterleave a full frame into the planar scratch frame. */
             if (av_frame_make_writable(a->frame) < 0)
                 return AVERROR(ENOMEM);
             if ((ret = mobi_aenc_set_lookahead(a)) < 0)
                 return ret;
             a->frame->nb_samples = a->frame_size;
-            for (int ch = 0; ch < a->channels; ch++) {
-                if (a->frame->format == AV_SAMPLE_FMT_FLTP) {
-                    float *dst = (float *)a->frame->extended_data[ch];
-                    for (int n = 0; n < a->frame_size; n++)
-                        dst[n] = a->buf[n * a->channels + ch] / 32768.0f;
-                } else {
-                    int16_t *dst = (int16_t *)a->frame->extended_data[ch];
-                    for (int n = 0; n < a->frame_size; n++)
-                        dst[n] = a->buf[n * a->channels + ch];
+            if (a->frame->format == AV_SAMPLE_FMT_FLTP && a->channels == 2) {
+                float *dst0 = (float *)a->frame->extended_data[0];
+                float *dst1 = (float *)a->frame->extended_data[1];
+                const float scale = 1.0f / 32768.0f;
+                for (int n = 0; n < a->frame_size; n++) {
+                    dst0[n] = src[2 * n]     * scale;
+                    dst1[n] = src[2 * n + 1] * scale;
+                }
+            } else {
+                for (int ch = 0; ch < a->channels; ch++) {
+                    if (a->frame->format == AV_SAMPLE_FMT_FLTP) {
+                        float *dst = (float *)a->frame->extended_data[ch];
+                        const float scale = 1.0f / 32768.0f;
+                        for (int n = 0; n < a->frame_size; n++)
+                            dst[n] = src[n * a->channels + ch] * scale;
+                    } else {
+                        int16_t *dst = (int16_t *)a->frame->extended_data[ch];
+                        for (int n = 0; n < a->frame_size; n++)
+                            dst[n] = src[n * a->channels + ch];
+                    }
                 }
             }
             mobi_aenc_consume(a, a->frame_size);
@@ -211,6 +234,7 @@ static int mobi_aenc_recv(MobiAudioEnc *a, AVPacket *out)
 
         if (a->draining) {
             if (a->nsamp > 0) {
+                const int16_t *src = a->buf + a->pos * a->channels;
                 /* Pad the final partial frame with silence. */
                 if (av_frame_make_writable(a->frame) < 0)
                     return AVERROR(ENOMEM);
@@ -218,15 +242,17 @@ static int mobi_aenc_recv(MobiAudioEnc *a, AVPacket *out)
                 for (int ch = 0; ch < a->channels; ch++) {
                     if (a->frame->format == AV_SAMPLE_FMT_FLTP) {
                         float *dst = (float *)a->frame->extended_data[ch];
+                        const float scale = 1.0f / 32768.0f;
                         for (int n = 0; n < a->frame_size; n++)
-                            dst[n] = (n < a->nsamp) ? a->buf[n * a->channels + ch] / 32768.0f : 0.0f;
+                            dst[n] = (n < a->nsamp) ? src[n * a->channels + ch] * scale : 0.0f;
                     } else {
                         int16_t *dst = (int16_t *)a->frame->extended_data[ch];
                         for (int n = 0; n < a->frame_size; n++)
-                            dst[n] = (n < a->nsamp) ? a->buf[n * a->channels + ch] : 0;
+                            dst[n] = (n < a->nsamp) ? src[n * a->channels + ch] : 0;
                     }
                 }
                 a->nsamp = 0;
+                a->pos   = 0;
                 ret = avcodec_send_frame(a->enc, a->frame);
                 if (ret < 0)
                     return ret;
