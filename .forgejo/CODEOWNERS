@@ -162,13 +162,16 @@ libavformat/mccdec.* @programmerjake
 libavformat/mccenc.* @programmerjake
 libavformat/mlv.* @pross
 libavformat/mm.* @pross
+libavformat/mov.* @bcoudurier
 libavformat/msp.* @pross
 libavformat/mv.* @pross
+libavformat/mxf.* @bcoudurier
 libavformat/ogg.* @toots
 libavformat/pp_bnk.* @zane
 libavformat/rm.* @pross
 libavformat/sauce.* @pross
 libavformat/scd.* @zane
+libavformat/tls.* @JackLau
 libavformat/tty.* @pross
 libavformat/vorbis/comment/reader[.]c @toots
 libavformat/whip.c @JackLau
@@ -246,6 +249,7 @@ libavutil/tests/buffer.* @MarcosAsh
 libavutil/tests/csp.* @MarcosAsh
 libavutil/tests/dovi_meta.* @MarcosAsh
 libavutil/tests/downmix_info.* @MarcosAsh
+libavutil/tests/frame.* @MarcosAsh
 libavutil/tests/hdr_dynamic_metadata.* @MarcosAsh
 libavutil/tests/hdr_dynamic_vivid_metadata.* @MarcosAsh
 libavutil/tests/mastering_display_metadata.* @MarcosAsh
@@ -260,6 +264,7 @@ tests/ref/fate/buffer @MarcosAsh
 tests/ref/fate/csp @MarcosAsh
 tests/ref/fate/dovi_meta @MarcosAsh
 tests/ref/fate/downmix_info @MarcosAsh
+tests/ref/fate/frame @MarcosAsh
 tests/ref/fate/hdr_dynamic_metadata @MarcosAsh
 tests/ref/fate/hdr_dynamic_vivid_metadata @MarcosAsh
 tests/ref/fate/mastering_display_metadata @MarcosAsh

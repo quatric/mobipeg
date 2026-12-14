@@ -309,7 +309,8 @@ static int remap##ws##_##bits##bit_slice(AVFilterContext *ctx, void *arg, int jo
             const int height = s->pr_height[plane];                                                        \
                                                                                                            \
             const int slice_start = ff_slice_pos(height, jobnr, nb_jobs);                                  \
-            const int slice_end   = ff_slice_pos(height, jobnr + 1, nb_jobs);                              \
+            const int slice_end   = FFMIN(ff_slice_pos(height, jobnr + 1, nb_jobs),                        \
+                                          s->planeheight[plane] - out_offset_h);                           \
                                                                                                            \
             for (int y = slice_start; y < slice_end && !mask; y++) {                                       \
                 const int16_t *const u = r->u[map] + (y - slice_start) * (int64_t)uv_linesize * ws * ws;    \
@@ -4474,6 +4475,12 @@ static int config_output(AVFilterLink *outlink)
 
     set_dimensions(s->inplanewidth, s->inplaneheight, w, h, desc);
     set_dimensions(s->in_offset_w, s->in_offset_h, in_offset_w, in_offset_h, desc);
+    s->in_offset_w[1] = s->in_offset_w[2] =
+        FFMIN(s->in_offset_w[1],
+              AV_CEIL_RSHIFT(inlink->w, desc->log2_chroma_w) - s->inplanewidth[1]);
+    s->in_offset_h[1] = s->in_offset_h[2] =
+        FFMIN(s->in_offset_h[1],
+              AV_CEIL_RSHIFT(inlink->h, desc->log2_chroma_h) - s->inplaneheight[1]);
 
     s->in_width = s->inplanewidth[0];
     s->in_height = s->inplaneheight[0];

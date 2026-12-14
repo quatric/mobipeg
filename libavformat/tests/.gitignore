@@ -1,9 +1,11 @@
 /auenc
+/demux_flush
 /demux_probe
 /id3v2
 /id3v2enc
 /fifo_muxer
 /imf
+/libssh
 /mpegts_probe
 /mkdir
 /noproxy

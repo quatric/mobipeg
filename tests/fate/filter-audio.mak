@@ -148,8 +148,8 @@ fate-filter-firequalizer: CMP_UNIT = s16
 fate-filter-firequalizer: SIZE_TOLERANCE = 1058400 - 1097208
 
 # The FIR length fits in int, but no supported RDFT length can contain it.
-FATE_AFILTER-$(call ALLYES, LAVFI_INDEV SINE_FILTER FIREQUALIZER_FILTER ARESAMPLE_FILTER PCM_S16$(if $(filter yes,$(HAVE_BIGENDIAN)),BE,LE)_DECODER PCM_S16LE_ENCODER NULL_MUXER) += fate-filter-firequalizer-large-delay
-fate-filter-firequalizer-large-delay: CMD = ! run $(FFMPEG) -nostdin -hide_banner -f lavfi -i "sine=sample_rate=48000" -af "firequalizer=delay=12500" -c:a pcm_s16le -t 0.1 -f null -
+FATE_AFILTER-$(call ALLYES, SINE_FILTER FIREQUALIZER_FILTER ARESAMPLE_FILTER PCM_S16LE_ENCODER NULL_MUXER) += fate-filter-firequalizer-large-delay
+fate-filter-firequalizer-large-delay: CMD = ! run $(FFMPEG) -nostdin -hide_banner -filter_complex "sine=sample_rate=48000,firequalizer=delay=12500" -c:a pcm_s16le -t 0.1 -f null -
 fate-filter-firequalizer-large-delay: CMP = grep
 fate-filter-firequalizer-large-delay: REF = too large delay, please decrease it.
 
@@ -454,13 +454,49 @@ FATE_AFILTER-$(call ALLYES, SINE_FILTER ALOOP_FILTER ASETNSAMPLES_FILTER PCM_S16
 fate-filter-anullsink: CMD = framecrc -f lavfi -i "sine=d=1" -af "aresample=22050,asplit[a][b];[a]anullsink;[b]atrim=end_sample=256"
 FATE_AFILTER-$(call ALLYES, LAVFI_INDEV SINE_FILTER ARESAMPLE_FILTER ASPLIT_FILTER ANULLSINK_FILTER ATRIM_FILTER PCM_S16LE_ENCODER FRAMECRC_MUXER PIPE_PROTOCOL) += fate-filter-anullsink
 
+fate-filter-headphone-mono-hrir: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0|eq(n\,0):d=0.02[in];aevalsrc=0|0:d=0.01[l];aevalsrc=0.5:d=0.01[r];[in][l][r]headphone=FL|FR:type=time"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC ARESAMPLE HEADPHONE) += fate-filter-headphone-mono-hrir
+
+# Drive only the shorter HRIR: its first tap must be immediate and the
+# later tap from the preceding, longer HRIR must not contribute.
+FATE_FILTER_HEADPHONE_UNEQUAL = fate-filter-headphone-unequal-time fate-filter-headphone-unequal-freq
+fate-filter-headphone-unequal-time: TYPE = time
+fate-filter-headphone-unequal-freq: TYPE = freq
+fate-filter-headphone-unequal-freq: REF = $(SRC_PATH)/tests/ref/fate/filter-headphone-unequal-time
+$(FATE_FILTER_HEADPHONE_UNEQUAL): CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=0|eq(n\,0):d=0.02[in];aevalsrc=eq(n\,300)/4|0:d=0.01[fl];aevalsrc=0|eq(n\,0)/2:d=0.001[fr];[in][fl][fr]headphone=FL|FR:gain=6:type=$(TYPE)"
+FATE_AFILTER-$(call FILTERFRAMECRC, AEVALSRC ARESAMPLE HEADPHONE) += $(FATE_FILTER_HEADPHONE_UNEQUAL)
+
 fate-filter-crazychannels: tests/data/filtergraphs/crazychannels
 fate-filter-crazychannels: CMD = framecrc -auto_conversion_filters -/filter_complex $(TARGET_PATH)/tests/data/filtergraphs/crazychannels
 FATE_AFILTER-$(call FILTERFRAMECRC, ARESAMPLE SINE JOIN ATRIM CHANNELMAP CHANNELSPLIT, FILE_PROTOCOL) += fate-filter-crazychannels
 
+FATE_AFILTER-$(call FILTERFRAMECRC, AVSYNCTEST ARESAMPLE NULL) += fate-filter-avsynctest-cycle
+fate-filter-avsynctest-cycle: CMD = framecrc -lavfi "avsynctest=s=64x48:fr=10:sr=8000:d=2:c=1:dl=4:p=1[a][v];[a]aresample;[v]null"
+
+# The third pair of HRIR channels has no entry in the map and has to be ignored.
+FATE_FILTER_HEADPHONE += fate-filter-headphone-multich
+fate-filter-headphone-multich: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,64)/128|-mod(n\,32)/64:d=0.1[in];aevalsrc=eq(n\,0)|0|0|eq(n\,0)|0|0:d=0.01[hrir];[in][hrir]headphone=FL|FR:gain=6:hrir=multich"
+
+# The third entry of the map has no pair of HRIR channels and has to be ignored.
+FATE_FILTER_HEADPHONE += fate-filter-headphone-multich-long-map
+fate-filter-headphone-multich-long-map: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,64)/128|-mod(n\,32)/64:d=0.1[in];aevalsrc=eq(n\,1)|0|0|eq(n\,0):d=0.01[hrir];[in][hrir]headphone=FC|FR|FL:gain=6:hrir=multich"
+
+# 36 of the 100 pairs of HRIR channels are beyond the 64 entries of the map.
+FATE_FILTER_HEADPHONE += fate-filter-headphone-multich-200ch
+fate-filter-headphone-multich-200ch: CMD = framecrc -auto_conversion_filters -filter_complex "aevalsrc=mod(n\,64)/128|-mod(n\,32)/64:d=0.1[in];anullsrc=cl=200C:d=0.01[hrir];[in][hrir]headphone=FL|FR:gain=6:hrir=multich"
+
+FATE_AFILTER-$(call FILTERFRAMECRC, ARESAMPLE AEVALSRC ANULLSRC HEADPHONE) += $(FATE_FILTER_HEADPHONE)
+
 FATE_AFILTER_API-$(CONFIG_AMIX_FILTER) += fate-filter-amix-pts
 fate-filter-amix-pts: libavfilter/tests/amix$(EXESUF)
 fate-filter-amix-pts: CMD = run libavfilter/tests/amix$(EXESUF)
+
+# tdi and di differ only by rounding, far less than half an s16 step
+fate-filter-biquads-tdi-mix: CMD = framecrc -auto_conversion_filters -filter_complex "sine=f=440:r=48000:d=0.2,aformat=dblp,asplit[a][b];[a]lowpass=a=di:mix=0.7[x];[b]lowpass=a=tdi:mix=0.7[y];[x][y]amerge,aeval=not(lte(abs(val(0)-val(1))\,1/65536)):c=mono,aformat=s16"
+FATE_AFILTER-$(call FILTERFRAMECRC, SINE AFORMAT ASPLIT LOWPASS AMERGE AEVAL ARESAMPLE) += fate-filter-biquads-tdi-mix
+
+fate-filter-biquads-tdi-disabled: CMD = framecrc -auto_conversion_filters -filter_complex "sine=f=440:r=48000:d=0.2,aformat=dblp,asplit[a][b];[b]lowpass=a=tdi:enable=0[y];[a][y]amerge,aeval=not(eq(val(0)\,val(1))):c=mono,aformat=s16"
+FATE_AFILTER-$(call FILTERFRAMECRC, SINE AFORMAT ASPLIT LOWPASS AMERGE AEVAL ARESAMPLE) += fate-filter-biquads-tdi-disabled
 
 FATE_AFILTER-yes += fate-filter-formats
 fate-filter-formats: libavfilter/tests/formats$(EXESUF)

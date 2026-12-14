@@ -59,7 +59,7 @@ static const CheckasmTest tests[] = {
      * added in tests/fate/checkasm.mak, otherwise it doesn't get executed
      * as part of "make fate" or "make fate-checkasm". */
 #if CONFIG_AVCODEC
-    #if CONFIG_AAC_DECODER
+    #if CONFIG_AACSBR
         { "aacpsdsp", checkasm_check_aacpsdsp },
         { "sbrdsp",   checkasm_check_sbrdsp },
     #endif
@@ -296,6 +296,9 @@ static const CheckasmTest tests[] = {
     #endif
     #if CONFIG_PP7_FILTER
         { "vf_pp7", checkasm_check_vf_pp7 },
+    #endif
+    #if CONFIG_PULLUP_FILTER
+        { "vf_pullup", checkasm_check_vf_pullup },
     #endif
     #if CONFIG_THRESHOLD_FILTER
         { "vf_threshold", checkasm_check_vf_threshold },

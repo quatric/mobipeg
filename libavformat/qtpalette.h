@@ -28,13 +28,12 @@
 
 /**
  * Retrieve the palette (or "color table" in QuickTime terms), either
- * from the video sample description, or from the default Macintosh
- * palette.
+ * from the video sample description or from a named or depth-default
+ * Macintosh color table.
  *
- * The file offset of the AVIOContext pointed to by the 'pb' variable
- * should be the start of the video sample description (the sample
- * description size and the data format).
+ * @param pb Positioned at the depth field of the video sample description.
+ * @param depth Receives the depth field, masked to the bit depth if palettized.
  */
-int ff_get_qtpalette(int codec_id, AVIOContext *pb, uint32_t *palette);
+int ff_get_qtpalette(int codec_id, AVIOContext *pb, int *depth, uint32_t *palette);
 
 #endif /* AVFORMAT_QTPALETTE_H */

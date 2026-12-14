@@ -140,7 +140,7 @@ static int read_kuki_chunk(AVFormatContext *s, int64_t size)
         /* The magic cookie format for AAC is an mp4 esds atom.
            The lavc AAC decoder requires the data from the codec specific
            description as extradata input. */
-        int strt, skip;
+        int64_t strt, skip;
 
         strt = avio_tell(pb);
         ff_mov_read_esds(s, pb);
@@ -277,7 +277,7 @@ static int read_pakt_chunk(AVFormatContext *s, int64_t size)
     CafContext *caf   = s->priv_data;
     int64_t pos = 0, ccount, num_packets;
     unsigned priming;
-    int i;
+    int i, nb_frames = caf->frames_per_packet;
     int ret;
 
     ccount = avio_tell(pb);
@@ -326,12 +326,20 @@ static int read_pakt_chunk(AVFormatContext *s, int64_t size)
             if (ret < 0)
                 return ret;
             pos += caf->bytes_per_packet ? caf->bytes_per_packet : ff_mp4_read_descr_len(pb);
-            st->duration += caf->frames_per_packet ? caf->frames_per_packet : ff_mp4_read_descr_len(pb);
+            nb_frames = caf->frames_per_packet ? caf->frames_per_packet : ff_mp4_read_descr_len(pb);
+            st->duration += nb_frames;
         }
     }
-    st->duration -= caf->remainder;
-    if (st->duration < 0)
+    if (st->duration < caf->remainder)
         return AVERROR_INVALIDDATA;
+    /* remainder frames are discarded from the last packet, so they cannot
+     * exceed the last packet's frame count; ignore impossible values rather
+     * than rejecting files with bad muxer accounting */
+    if (caf->remainder > nb_frames) {
+        av_log(s, AV_LOG_WARNING, "Ignoring remainder larger than the last packet\n");
+        caf->remainder = 0;
+    }
+    st->duration -= caf->remainder;
 
     if (avio_tell(pb) - ccount > size || size > INT64_MAX - ccount) {
         av_log(s, AV_LOG_ERROR, "error reading packet table\n");
@@ -407,6 +415,8 @@ static int read_header(AVFormatContext *s)
 
         switch (tag) {
         case MKBETAG('d','a','t','a'):
+            if (size < 4 && size != -1)
+                return AVERROR_INVALIDDATA;
             avio_skip(pb, 4); /* edit count */
             caf->data_start = avio_tell(pb);
             caf->data_size  = size < 0 ? -1 : size - 4;
@@ -419,7 +429,7 @@ static int read_header(AVFormatContext *s)
             break;
 
         case MKBETAG('c','h','a','n'):
-            if ((ret = ff_mov_read_chan(s, s->pb, st, size)) < 0)
+            if ((ret = ff_mov_read_chan(s, s->pb, &st->codecpar->ch_layout, size, 0)) < 0)
                 return ret;
             break;
 
@@ -511,7 +521,7 @@ static int read_packet(AVFormatContext *s, AVPacket *pkt)
         return AVERROR_EOF;
 
     /* don't read past end of data chunk */
-    if (caf->data_size > 0) {
+    if (caf->data_size >= 0) {
         left = (caf->data_start + caf->data_size) - avio_tell(pb);
         if (!left)
             return AVERROR_EOF;
@@ -586,9 +596,16 @@ static int read_seek(AVFormatContext *s, int stream_index,
 
     if (caf->frames_per_packet > 0 && caf->bytes_per_packet > 0) {
         /* calculate new byte position based on target frame position */
-        pos = caf->bytes_per_packet * (timestamp / caf->frames_per_packet);
-        if (caf->data_size > 0)
-            pos = FFMIN(pos, caf->data_size);
+        int64_t limit = caf->data_size >= 0 ? caf->data_size : INT64_MAX;
+
+        packet_cnt = timestamp / caf->frames_per_packet;
+        if (packet_cnt > limit / caf->bytes_per_packet) {
+            if (caf->data_size < 0)
+                return -1;
+            pos = limit;
+        } else {
+            pos = packet_cnt * caf->bytes_per_packet;
+        }
         packet_cnt = pos / caf->bytes_per_packet;
         frame_cnt  = caf->frames_per_packet * packet_cnt - st->codecpar->initial_padding;
     } else if (sti->nb_index_entries) {
@@ -601,6 +618,8 @@ static int read_seek(AVFormatContext *s, int stream_index,
         return -1;
     }
 
+    if (pos > INT64_MAX - caf->data_start)
+        return -1;
     if (avio_seek(s->pb, pos + caf->data_start, SEEK_SET) < 0)
         return -1;
 

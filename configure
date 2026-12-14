@@ -2466,6 +2466,7 @@ HEADERS_LIST="
     malloc_h
     poll_h
     pthread_np_h
+    shine_shine_h
     sys_hwprobe_h
     sys_param_h
     sys_resource_h
@@ -2700,6 +2701,7 @@ HAVE_LIST="
 
 # options emitted with CONFIG_ prefix but not available on the command line
 CONFIG_EXTRA="
+    aacsbr
     aandcttables
     ac3dsp
     adts_header
@@ -3088,7 +3090,7 @@ vvc_sei_select="golomb itut_t35"
 wmv2dsp_select="idctdsp"
 
 # decoders / encoders
-aac_decoder_select="adts_header mpeg4audio sinewin"
+aac_decoder_select="aacsbr adts_header mpeg4audio sinewin"
 aac_fixed_decoder_select="adts_header mpeg4audio"
 aac_encoder_select="audio_frame_queue lpc sinewin"
 aac_latm_decoder_select="aac_decoder aac_latm_parser"
@@ -3237,6 +3239,8 @@ motionpixels_decoder_select="bswapdsp"
 mp1_decoder_select="mpegaudio"
 mp1float_decoder_select="mpegaudio"
 mp2_decoder_select="mpegaudio"
+mp2_encoder_select="audio_frame_queue"
+mp2fixed_encoder_select="audio_frame_queue"
 mp2float_decoder_select="mpegaudio"
 mp3_decoder_select="mpegaudio"
 mp3adu_decoder_select="mpegaudio"
@@ -3353,9 +3357,9 @@ webp_anim_decoder_select="vp8_decoder"
 wmalossless_decoder_select="llauddsp"
 wmapro_decoder_select="sinewin wma_freqs"
 wmav1_decoder_select="sinewin wma_freqs"
-wmav1_encoder_select="sinewin wma_freqs"
+wmav1_encoder_select="audio_frame_queue sinewin wma_freqs"
 wmav2_decoder_select="sinewin wma_freqs"
-wmav2_encoder_select="sinewin wma_freqs"
+wmav2_encoder_select="audio_frame_queue sinewin wma_freqs"
 wmavoice_decoder_select="lsp sinewin"
 wmv1_decoder_select="msmpeg4dec"
 wmv1_encoder_select="msmpeg4enc"
@@ -3999,6 +4003,7 @@ obu_demuxer_select="av1_frame_merge_bsf av1_parser"
 obu_muxer_select="av1_metadata_bsf"
 oga_muxer_select="ogg_muxer"
 ogg_demuxer_select="dirac_parse"
+ogg_demuxer_suggest="flac_parser"
 ogv_muxer_select="ogg_muxer"
 opus_muxer_select="ogg_muxer"
 psp_muxer_select="mov_muxer"
@@ -7434,7 +7439,8 @@ enabled librist           && require_pkg_config librist "librist >= 0.2.7" libri
 enabled librsvg           && require_pkg_config librsvg librsvg-2.0 librsvg-2.0/librsvg/rsvg.h rsvg_handle_new_from_data
 enabled librtmp           && require_pkg_config librtmp librtmp librtmp/rtmp.h RTMP_Socket
 enabled librubberband     && require_pkg_config librubberband "rubberband >= 1.8.1" rubberband/rubberband-c.h rubberband_new -lstdc++ && append librubberband_extralibs "-lstdc++"
-enabled libshine          && require_pkg_config libshine shine shine/layer3.h shine_encode_buffer
+enabled libshine          && { check_pkg_config libshine shine shine/shine.h shine_encoder_delay ||
+                               require_pkg_config libshine shine shine/layer3.h shine_encode_buffer; }
 enabled libsmbclient      && { check_pkg_config libsmbclient smbclient libsmbclient.h smbc_init ||
                                require libsmbclient libsmbclient.h smbc_init -lsmbclient; }
 enabled libsnappy         && require libsnappy snappy-c.h snappy_compress -lsnappy -lstdc++

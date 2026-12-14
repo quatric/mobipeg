@@ -358,12 +358,16 @@ static int config_output(AVFilterLink *outlink)
             return AVERROR(ENOMEM);
 
         for (k = 0; k < FFMIN(nb_attacks / 2, outlink->ch_layout.nb_channels); k++) {
-            char *tstr3 = av_strtok(p3, ",", &saveptr3);
+            char *attack = av_strtok(p3, ",", &saveptr3);
+            char *decay  = av_strtok(NULL, ",", &saveptr3);
 
             p3 = NULL;
-            sscanf(tstr3, "%lf", &s->bands[i].attack_rate[k]);
-            tstr3 = av_strtok(p3, ",", &saveptr3);
-            sscanf(tstr3, "%lf", &s->bands[i].decay_rate[k]);
+            if (!attack || !decay) {
+                av_log(ctx, AV_LOG_ERROR, "attack rate or decay rate missing\n");
+                return AVERROR(EINVAL);
+            }
+            sscanf(attack, "%lf", &s->bands[i].attack_rate[k]);
+            sscanf(decay,  "%lf", &s->bands[i].decay_rate[k]);
 
             if (s->bands[i].attack_rate[k] > 1.0 / outlink->sample_rate) {
                 s->bands[i].attack_rate[k] = 1.0 - exp(-1.0 / (outlink->sample_rate * s->bands[i].attack_rate[k]));
@@ -432,13 +436,20 @@ static int config_output(AVFilterLink *outlink)
         tstr2 = av_strtok(p2, " ", &saveptr2);
         if (tstr2) {
             sscanf(tstr2, "%lf", &s->bands[i].delay);
+            if (!(s->bands[i].delay * outlink->sample_rate <= INT_MAX)) {
+                av_log(ctx, AV_LOG_ERROR, "invalid delay: %f\n", s->bands[i].delay);
+                return AVERROR(EINVAL);
+            }
             max_delay_size = FFMAX(max_delay_size, s->bands[i].delay * outlink->sample_rate);
 
             tstr2 = av_strtok(p2, " ", &saveptr2);
             if (tstr2) {
                 double initial_volume;
 
-                sscanf(tstr2, "%lf", &initial_volume);
+                if (sscanf(tstr2, "%lf", &initial_volume) != 1) {
+                    av_log(ctx, AV_LOG_ERROR, "invalid initial volume: %s\n", tstr2);
+                    return AVERROR(EINVAL);
+                }
                 initial_volume = pow(10.0, initial_volume / 20);
 
                 for (k = 0; k < outlink->ch_layout.nb_channels; k++) {

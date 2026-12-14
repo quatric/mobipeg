@@ -630,7 +630,8 @@ Enabled by default.
 
 @item http_multiple
 Use multiple HTTP connections for downloading HTTP segments.
-Enabled by default for HTTP/1.1 servers.
+Enabled by default for unencrypted segments on HTTP/1.1 servers.
+Set to 1 to also prefetch AES-128 segments whose key is already cached.
 
 @item http_seekable
 Use HTTP partial requests for downloading HTTP segments.
@@ -1021,6 +1022,28 @@ to demuxing linearly from the beginning. Default is true.
 Ignore any edit list atoms. The demuxer, by default, modifies the stream index to reflect the
 timeline described by the edit list. Default is false.
 
+@item best_fit_ts @var{bool}
+Fit audio timestamps to the packet length in samples when that length is
+known from the codec. For example, a muxer using a 48 kHz track clock for
+44.1 kHz AAC may round every 1024-sample packet to 1115 ticks. This
+accumulates about 6 ms of drift in 15 s.
+
+A packet duration within one track tick of the expected length is set to
+that length, even when the track clock equals the sample rate. Other
+durations are rescaled, with the rounding carried from one to the next. A
+short final packet on a clock that equals the sample rate keeps its exact
+duration. Edit list media times follow the packets they point into.
+
+Tracks with a repeated duration that converts to a different packet length
+keep the clock of the file. So do tracks whose packets a parser re-times,
+tracks with composition offsets or multiple sample descriptions, AAC tracks
+that may use implicit SBR, fragmented files, and non-seekable input.
+
+Ruling out fragments walks the movie header box once before its tracks are
+read, which may cost extra requests on network input.
+
+Default is disabled.
+
 @item advanced_editlist
 Modify the stream index to reflect the timeline described by the edit list. @code{ignore_editlist}
 must be set to false for this option to be effective.
@@ -1155,6 +1178,49 @@ MJPEG stream. Turning this option on by setting it to 1 will result in a stricte
 of the boundary value.
 @end table
 
+@section ogg
+
+Ogg demuxer.
+
+Seeking by timestamp lands on a page. The landing is the last page from
+which the first packet of the stream is at or before the target. If that
+packet is before the minimum, the next page is used when its first packet is
+not after the maximum. If neither is inside the bounds, the seek still
+succeeds on the earlier page. If the target precedes the first landing, the
+seek uses that first landing.
+
+The bounds apply to the timestamp of that first packet. Decoded output can
+start later, after the samples the decoder discards. A seek into the last
+packet of an audio stream can succeed and decode no samples.
+
+When the landing is at or before the start time of a stream that starts
+with the file, the demuxer reads from the start of the file. This can return
+priming packets with timestamps before the minimum.
+
+The rule is applied in the time base of the selected stream. A target given
+in microseconds can round to a later tick of that stream.
+
+With @code{AVSEEK_FLAG_PREROLL}, a Vorbis landing counts from the end of its
+first packet, which the decoder does not output.
+
+On a video stream without @code{AVSEEK_FLAG_ANY}, a page is judged by the
+first keyframe that starts on it, and a page without one is no landing. If
+no keyframe of the stream has a timestamp, the seek can land on a non-key
+packet.
+
+Timestamp seeking is supported for single-link Ogg files. Seeking across
+chained links is not supported.
+
+When the input does not report its size, the demuxer cannot search the
+file: it reads forward to the target from the last packet it has indexed at
+or before it, or from the start of the file. An input that cannot seek is
+read the same way, and the seek fails when it needs data that is no longer
+buffered.
+
+The landing rule relies on timestamps that grow through the file. Dirac
+stores pictures out of presentation order, so an @code{AVSEEK_FLAG_ANY} seek
+on it can land on an earlier picture than the last one that qualifies.
+
 @section rawvideo
 
 Raw video demuxer.
@@ -1252,6 +1318,16 @@ the tracks of the first program.
 Images with 2048 bytes per sector are detected automatically. Images that
 hold the raw sectors of 2064 bytes need the format to be forced with
 @code{-f sacd}, or a @option{formatprobesize} of at least 2M.
+
+@subsection Options
+
+@table @option
+@item area
+Select the audio area to read: @samp{all} (default), @samp{multichannel} or
+@samp{stereo}. The tracks of the two areas can differ, so select
+@samp{stereo} to get chapters that match the stereo mix. Opening the input
+fails if the disc does not have the selected area.
+@end table
 
 @section sbg
 

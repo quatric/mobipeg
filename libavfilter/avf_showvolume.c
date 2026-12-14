@@ -174,9 +174,9 @@ static int config_input(AVFilterLink *inlink)
     }
 
     if (s->draw_persistent_duration > 0.) {
-        s->persistent_max_frames = (int) FFMAX(av_q2d(s->frame_rate) * s->draw_persistent_duration, 1.);
-        s->max_persistent = av_calloc(inlink->ch_layout.nb_channels * s->persistent_max_frames, sizeof(*s->max_persistent));
-        s->nb_frames_max_display = av_calloc(inlink->ch_layout.nb_channels * s->persistent_max_frames, sizeof(*s->nb_frames_max_display));
+        s->persistent_max_frames = av_clipd(av_q2d(s->frame_rate) * s->draw_persistent_duration, 1, INT_MAX);
+        s->max_persistent = av_calloc(inlink->ch_layout.nb_channels, sizeof(*s->max_persistent));
+        s->nb_frames_max_display = av_calloc(inlink->ch_layout.nb_channels, sizeof(*s->nb_frames_max_display));
         if (!s->max_persistent ||
             !s->nb_frames_max_display)
             return AVERROR(ENOMEM);
@@ -190,6 +190,9 @@ static int config_output(AVFilterLink *outlink)
     ShowVolumeContext *s = outlink->src->priv;
     AVFilterLink *inlink = outlink->src->inputs[0];
     int ch;
+
+    if (inlink->ch_layout.nb_channels > INT_MAX / (s->h + s->b))
+        return AVERROR(EINVAL);
 
     if (s->orientation) {
         outlink->h = s->w;
@@ -231,6 +234,8 @@ static void drawtext(AVFrame *pic, int x, int y, const char *txt, int o)
         int char_y, mask;
 
         if (o) { /* vertical orientation */
+            if (y + i * 10 + 8 > pic->height)
+                break;
             for (char_y = font_height - 1; char_y >= 0; char_y--) {
                 uint8_t *p = pic->data[0] + (y + i * 10) * pic->linesize[0] + x * 4;
                 for (mask = 0x80; mask; mask >>= 1) {

@@ -54,6 +54,12 @@ fate-fits-demux: CMD = framecrc -i $(TARGET_PATH)/tests/data/fits-multi.fits -c:
 FATE_FFPROBE_DEMUX-$(call DEMDEC, FLV, H264 AAC, H264_PARSER) += fate-flv-demux
 fate-flv-demux: CMD = ffprobe_demux $(TARGET_SAMPLES)/flv/Enigma_Principles_of_Lust-part.flv
 
+FATE_FFPROBE_DEMUX-$(call DEMDEC, FLV, PCM_S16LE) += fate-flv-concat-demux
+fate-flv-concat-demux: CMD = ffprobe_demux $(TARGET_SAMPLES)/flv/concat.flv
+
+FATE_FFPROBE_DEMUX-$(call DEMDEC, FLV, OPUS) += fate-flv-concat-multitrack-demux
+fate-flv-concat-multitrack-demux: CMD = ffprobe_demux $(TARGET_SAMPLES)/flv/concat-multitrack.flv
+
 FATE_SAMPLES_DEMUX-$(call FRAMECRC, GIF,, GIF_PARSER) += fate-gif-demux
 fate-gif-demux: CMD = framecrc -i $(TARGET_SAMPLES)/gif/Newtons_cradle_animation_book_2.gif -c:v copy
 
@@ -87,6 +93,11 @@ fate-mlv-demux: CMD = crc -i $(TARGET_SAMPLES)/mlv/M19-0333-cut.MLV -c copy
 
 FATE_SAMPLES_DEMUX-$(call FRAMECRC, MOV) += fate-mov-mp3-demux
 fate-mov-mp3-demux: CMD = framecrc -i $(TARGET_SAMPLES)/mpegaudio/packed_maindata.mp3.mp4 -c copy
+
+FATE_FFPROBE_DEMUX-$(call PARSERDEM, AC4, MPEGTS) += fate-ts-ac4-demux
+fate-ts-ac4-demux: CMD = run ffprobe$(PROGSSUF)$(EXESUF) -v error -bitexact \
+    -select_streams a:0 -show_entries stream=sample_rate:packet=pts,dts,pos,duration,size,flags,data_hash:packet_side_data= \
+    -show_data_hash CRC32 -of compact $(TARGET_SAMPLES)/ac4/sync-frames.ts
 
 FATE_FFPROBE_DEMUX-$(call PARSERDEMDEC, OPUS, MPEGTS, OPUS) += fate-ts-opus-demux
 fate-ts-opus-demux: CMD = ffprobe_demux $(TARGET_SAMPLES)/opus/test-8-7.1.opus-small.ts
@@ -136,6 +147,9 @@ fate-sacd-demux: CMD = framecrc -i $(TARGET_SAMPLES)/sacd/2ch-dsd_5ch-dst.iso -m
 SACD_TOC_ENTRIES = format_tags:program=program_id,nb_streams:program_tags:chapter=id,time_base,start,end:chapter_tags:stream=index,codec_name,sample_rate,channel_layout,duration_ts
 FATE_FFPROBE_DEMUX-$(CONFIG_SACD_DEMUXER) += fate-sacd-toc
 fate-sacd-toc: CMD = probe -show_entries $(SACD_TOC_ENTRIES) $(TARGET_SAMPLES)/sacd/2ch-dsd_5ch-dst.iso
+
+FATE_FFPROBE_DEMUX-$(CONFIG_SACD_DEMUXER) += fate-sacd-toc-stereo
+fate-sacd-toc-stereo: CMD = probe -area stereo -show_entries $(SACD_TOC_ENTRIES) $(TARGET_SAMPLES)/sacd/2ch-dsd_5ch-dst.iso
 
 FATE_SAMPLES_DEMUX-$(call FRAMECRC, STR) += fate-psx-str-demux
 fate-psx-str-demux: CMD = framecrc -i $(TARGET_SAMPLES)/psx-str/descent-partial.str -c copy
@@ -295,7 +309,7 @@ tests/data/hls-shared-renditions.m3u8: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
         $(TARGET_PATH)/tests/data/hls-shared-renditions-a.m3u8 2>/dev/null
 	$(Q)printf '#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nhls-shared-renditions-s0.vtt\n#EXT-X-ENDLIST\n' > tests/data/hls-shared-renditions-s.m3u8
 	$(Q)printf 'WEBVTT\n\n00:00.500 --> 00:01.500\nfirst\n' > tests/data/hls-shared-renditions-s0.vtt
-	$(Q)printf '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="g",NAME="German",LANGUAGE="de",URI="hls-shared-renditions-s.m3u8"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g",NAME="English",LANGUAGE="en",DEFAULT=YES\n#EXT-X-STREAM-INF:BANDWIDTH=64000,AUDIO="g",SUBTITLES="g"\nhls-shared-renditions-a.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=128000,AUDIO="g",SUBTITLES="g"\nhls-shared-renditions-a.m3u8\n' > $@
+	$(Q)printf '#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="g",NAME="German",LANGUAGE="de",URI="hls-shared-renditions-s.m3u8"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g",NAME="English",LANGUAGE="en",DEFAULT=YES\n#EXT-X-STREAM-INF:BANDWIDTH=9223372036854775808,AUDIO="g",SUBTITLES="g"\nhls-shared-renditions-a.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=18446744073709551615,AUDIO="g",SUBTITLES="g"\nhls-shared-renditions-a.m3u8\n' > $@
 
 FATE_HLS_SHARED_RENDITIONS-$(call FILTERDEMDECENCMUX, AEVALSRC ARESAMPLE, HLS MPEGTS WEBVTT, MP3FLOAT PCM_F64LE, MP2FIXED, HLS MPEGTS, LAVFI_INDEV MPEGAUDIO_PARSER) += fate-hls-shared-renditions-demux
 FATE_FFMPEG_FFPROBE += $(FATE_HLS_SHARED_RENDITIONS-yes)
@@ -306,21 +320,21 @@ fate-hls-shared-renditions-demux: CMD = ffprobe_demux $(TARGET_PATH)/tests/data/
 tests/data/hls-start-master.m3u8: TAG = GEN
 tests/data/hls-start-master.m3u8: ffmpeg$(PROGSSUF)$(EXESUF) | tests/data
 	$(M)$(TARGET_EXEC) $(TARGET_PATH)/$< -nostdin \
-        -f lavfi -i "aevalsrc=0:s=16000:d=0.576" -c:a mp2fixed -flags +bitexact -muxdelay 0 -muxpreload 0 \
+        -filter_complex "aevalsrc=0:s=16000:d=0.576" -c:a mp2fixed -flags +bitexact -muxdelay 0 -muxpreload 0 \
         -f hls -hls_time 0.144 -hls_list_size 0 -hls_flags omit_endlist \
         -hls_segment_filename $(TARGET_PATH)/tests/data/hls-start-%d.ts \
         $(TARGET_PATH)/tests/data/hls-start-rendition.m3u8 2>/dev/null
-	$(Q)printf '#EXTM3U\n#EXT-X-START:TIME-OFFSET=0.5\n#EXT-X-TARGETDURATION:0\n#EXTINF:0.144,\nhls-start-0.ts\n#EXTINF:0.144,\nhls-start-1.ts\n#EXTINF:0.144,\nhls-start-2.ts\n#EXTINF:0.144,\nhls-start-3.ts\n' > tests/data/hls-start-media.m3u8
+	$(Q)printf '#EXTM3U\n#EXT-X-START:PRECISE=NO,TIME-OFFSET=0.5\n#EXT-X-TARGETDURATION:0\n#EXTINF:0.144,\nhls-start-0.ts\n#EXTINF:0.144,\nhls-start-1.ts\n#EXTINF:0.144,\nhls-start-2.ts\n#EXTINF:0.144,\nhls-start-3.ts\n' > tests/data/hls-start-media.m3u8
 	$(Q)printf '#EXTM3U\n#EXT-X-START:TIME-OFFSET=0.5\n#EXT-X-ENDLIST\n#EXT-X-TARGETDURATION:0\n#EXTINF:0.144,\nhls-start-0.ts\n#EXTINF:0.144,\nhls-start-1.ts\n#EXTINF:0.144,\nhls-start-2.ts\n#EXTINF:0.144,\nhls-start-3.ts\n' > tests/data/hls-start-endlist.m3u8
 	$(Q)printf '#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",URI="hls-start-rendition.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=64000,AUDIO="a"\nhls-start-media.m3u8\n' > tests/data/hls-start-variant.m3u8
-	$(Q)printf '#EXTM3U\n#EXT-X-START:PRECISE=NO,TIME-OFFSET=0.1\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",URI="hls-start-rendition.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=64000,AUDIO="a"\nhls-start-media.m3u8\n' > $@
+	$(Q)printf '#EXTM3U\n#EXT-X-START:TIME-OFFSET=0.1\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="a",URI="hls-start-rendition.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=64000,AUDIO="a"\nhls-start-media.m3u8\n' > $@
 
 FATE_HLS_START = fate-hls-start-master-demux  \
                  fate-hls-start-variant-demux \
                  fate-hls-start-media-demux   \
                  fate-hls-start-endlist-demux
 
-FATE_HLS_START-$(call FILTERDEMDECENCMUX, AEVALSRC ARESAMPLE, HLS MPEGTS, MP2 MP3FLOAT PCM_F64LE, MP2FIXED, HLS MPEGTS, LAVFI_INDEV MPEGAUDIO_PARSER) += $(FATE_HLS_START)
+FATE_HLS_START-$(call FILTERDEMDECENCMUX, AEVALSRC ARESAMPLE, HLS MPEGTS, MP2 MP3FLOAT, MP2FIXED, HLS MPEGTS, MPEGAUDIO_PARSER) += $(FATE_HLS_START)
 FATE_FFMPEG_FFPROBE += $(FATE_HLS_START-yes)
 $(FATE_HLS_START): tests/data/hls-start-master.m3u8
 fate-hls-start-master-demux: CMD = ffprobe_demux $(TARGET_PATH)/tests/data/hls-start-master.m3u8 -prefer_x_start 1 -max_reload 1

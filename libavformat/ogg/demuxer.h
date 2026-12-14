@@ -61,6 +61,11 @@ struct ogg_codec {
      * Number of expected headers
      */
     int nb_header;
+    /**
+     * Number of packets the decoder takes after a seek before it outputs
+     * anything. The seek code handles 0 and 1.
+     */
+    int priming_packets;
     void (*cleanup)(AVFormatContext *s, int idx);
 };
 
@@ -83,12 +88,14 @@ struct ogg_stream {
     const struct ogg_codec *codec;
     int header;
     int nsegs, segp;
+    int first_seg; ///< first segment not discarded after a seek
     uint8_t segments[255];
     int incomplete; ///< whether we're expecting a continuation in the next page
     int page_start; ///< current packet is the first one starting in the page
     int page_end;   ///< current packet is the last one completed in the page
     int keyframe_seek;
     int got_start;
+    int at_start;   ///< no packet was timed yet since a read that began at the start of the stream
     int got_data;   ///< 1 if the stream got some data (non-initial packets), 0 otherwise
     int nb_header; ///< set to the number of parsed headers
     int start_trimming; ///< set the number of packets to drop from the start
@@ -115,8 +122,30 @@ struct ogg {
     int headers;
     int curidx;
     int64_t page_pos;                   ///< file offset of the current page
+    int64_t read_pos;                   ///< input position at which the current read state is valid
     struct ogg_state *state;
+    int seek_probe;                     ///< set while a seek reads packets: a page of a new link ends the read
+    int64_t land_pos;                   ///< a seek landed here from the page before: earlier packets are dropped
+    int seek_error;                     ///< first read or allocation error of the running seek
 };
+
+/**
+ * Set the start time of a stream that has none. Only the first packet timed
+ * since a read that began at the start of the stream sets it: a page reached
+ * by a seek is not the start.
+ *
+ * @return 1 if the start time was set
+ */
+static inline int ogg_set_start_time(AVFormatContext *s, int idx, int64_t start)
+{
+    struct ogg *ogg = s->priv_data;
+
+    if (!ogg->streams[idx].at_start ||
+        s->streams[idx]->start_time != AV_NOPTS_VALUE)
+        return 0;
+    s->streams[idx]->start_time = start;
+    return 1;
+}
 
 #define OGG_FLAG_CONT 1
 #define OGG_FLAG_BOS  2

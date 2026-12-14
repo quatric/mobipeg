@@ -50,6 +50,7 @@
 
 #include "libavcodec/internal.h"
 #include "libavcodec/opus/tab.h"
+#include "libavcodec/proresdata.h"
 #include "libavcodec/put_bits.h"
 #include "libavcodec/vc1_common.h"
 #include "libavcodec/raw.h"
@@ -84,7 +85,7 @@ static const AVOption options[] = {
     { "empty_hdlr_name", "write zero-length name string in hdlr atoms within mdia and minf atoms", offsetof(MOVMuxContext, empty_hdlr_name), AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, AV_OPT_FLAG_ENCODING_PARAM},
     { "encryption_key", "The media encryption key (hex)", offsetof(MOVMuxContext, encryption_key), AV_OPT_TYPE_BINARY, .flags = AV_OPT_FLAG_ENCODING_PARAM },
     { "encryption_kid", "The media encryption key identifier (hex)", offsetof(MOVMuxContext, encryption_kid), AV_OPT_TYPE_BINARY, .flags = AV_OPT_FLAG_ENCODING_PARAM },
-    { "encryption_scheme",    "Configures the encryption scheme, allowed values are none, cenc-aes-ctr", offsetof(MOVMuxContext, encryption_scheme_str),   AV_OPT_TYPE_STRING, {.str = NULL}, .flags = AV_OPT_FLAG_ENCODING_PARAM },
+    { "encryption_scheme",    "Set the encryption scheme (none or cenc-aes-ctr, the latter unavailable in QuickTime MOV or with hybrid_fragmented)", offsetof(MOVMuxContext, encryption_scheme_str),   AV_OPT_TYPE_STRING, {.str = NULL}, .flags = AV_OPT_FLAG_ENCODING_PARAM },
     { "frag_duration", "Maximum fragment duration", offsetof(MOVMuxContext, max_fragment_duration), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, AV_OPT_FLAG_ENCODING_PARAM},
     { "frag_interleave", "Interleave samples within fragments (max number of consecutive samples, lower is tighter interleaving, but with more overhead)", offsetof(MOVMuxContext, frag_interleave), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, AV_OPT_FLAG_ENCODING_PARAM },
     { "frag_size", "Maximum fragment size", offsetof(MOVMuxContext, max_fragment_size), AV_OPT_TYPE_INT, {.i64 = 0}, 0, INT_MAX, AV_OPT_FLAG_ENCODING_PARAM},
@@ -152,6 +153,28 @@ static int utf8len(const uint8_t *b)
         GET_UTF8(val, *b++, return -1;)
         len++;
     }
+    return len;
+}
+
+static int mov_valid_utf8(const char *str)
+{
+    const uint8_t *p = (const uint8_t *)str;
+    const uint8_t *end = p + strlen(str);
+    int32_t cp;
+
+    while (p < end)
+        if (av_utf8_decode(&cp, &p, end, AV_UTF8_FLAG_ACCEPT_NON_CHARACTERS) < 0)
+            return 0;
+    return 1;
+}
+
+/* length of the longest prefix of str, at most max bytes, that does not
+ * split a UTF-8 sequence */
+static int utf8_prefix_len(const char *str, int max)
+{
+    int len = av_strnlen(str, max);
+    while (len > 0 && (str[len] & 0xC0) == 0x80)
+        len--;
     return len;
 }
 
@@ -955,13 +978,19 @@ static int mov_write_dops_tag(AVFormatContext *s, AVIOContext *pb, MOVTrack *tra
 {
     int64_t pos = avio_tell(pb);
     int channels, channel_map;
-    avio_wb32(pb, 0);
-    ffio_wfourcc(pb, "dOps");
-    avio_w8(pb, 0); /* Version */
     if (track->extradata_size[track->last_stsd_index] < 19) {
         av_log(s, AV_LOG_ERROR, "invalid extradata size\n");
         return AVERROR_INVALIDDATA;
     }
+    avio_wb32(pb, 0);
+    if (track->mode == MODE_MOV) {
+        ffio_wfourcc(pb, "wave");
+        avio_write(pb, track->extradata[track->last_stsd_index],
+                   track->extradata_size[track->last_stsd_index]);
+        return update_size(pb, pos);
+    }
+    ffio_wfourcc(pb, "dOps");
+    avio_w8(pb, 0); /* Version */
     /* extradata contains an Ogg OpusHead, other than byte-ordering and
        OpusHead's preceding magic/version, OpusSpecificBox is currently
        identical. */
@@ -1178,7 +1207,7 @@ static int mov_write_wave_tag(AVFormatContext *s, AVIOContext *pb, MOVTrack *tra
     avio_wb32(pb, 0);     /* size */
     ffio_wfourcc(pb, "wave");
 
-    if (track->par->codec_id == AV_CODEC_ID_QDMC) {
+    if (track->par->codec_id == AV_CODEC_ID_QDMC || track->par->codec_id == AV_CODEC_ID_VORBIS) {
         /* Extradata already contains the complete wave atom payload. */
         mov_write_extradata_tag(pb, track);
         return update_size(pb, pos);
@@ -1639,6 +1668,7 @@ static int mov_write_audio_tag(AVFormatContext *s, AVIOContext *pb, MOVMuxContex
          track->par->codec_id == AV_CODEC_ID_ADPCM_IMA_WAV ||
          track->par->codec_id == AV_CODEC_ID_QDM2          ||
          track->par->codec_id == AV_CODEC_ID_QDMC          ||
+         track->par->codec_id == AV_CODEC_ID_VORBIS        ||
          (mov_pcm_le_gt16(track->par->codec_id) && version==1) ||
          (mov_pcm_be_gt16(track->par->codec_id) && version==1)))
         ret = mov_write_wave_tag(s, pb, track);
@@ -2788,44 +2818,6 @@ static int mov_write_gama_tag(AVFormatContext *s, AVIOContext *pb, MOVTrack *tra
     return 0;
 }
 
-/* Write values that are not ISO/IEC 23091-2 code points as unspecified.
- * For nclc, also convert the code points QuickTime reserves or deprecates. */
-static enum AVColorPrimaries mov_colr_primaries(enum AVColorPrimaries pri, int nclc)
-{
-    if (nclc && pri == AVCOL_PRI_SMPTE240M)
-        return AVCOL_PRI_SMPTE170M;
-    if (pri >= AVCOL_PRI_EXT_BASE || pri == AVCOL_PRI_RESERVED0 ||
-        pri == AVCOL_PRI_RESERVED || !av_color_primaries_name(pri))
-        return AVCOL_PRI_UNSPECIFIED;
-    return pri;
-}
-
-static enum AVColorTransferCharacteristic mov_colr_trc(enum AVColorTransferCharacteristic trc,
-                                                       int nclc)
-{
-    if (nclc && (trc == AVCOL_TRC_SMPTE170M || trc == AVCOL_TRC_BT2020_10 ||
-                 trc == AVCOL_TRC_BT2020_12))
-        return AVCOL_TRC_BT709;
-    // nclc signals these as unspecified, with the gamma in a gama atom
-    if (nclc && (trc == AVCOL_TRC_GAMMA22 || trc == AVCOL_TRC_GAMMA28))
-        return AVCOL_TRC_UNSPECIFIED;
-    if (trc >= AVCOL_TRC_EXT_BASE || trc == AVCOL_TRC_RESERVED0 ||
-        trc == AVCOL_TRC_RESERVED || !av_color_transfer_name(trc))
-        return AVCOL_TRC_UNSPECIFIED;
-    return trc;
-}
-
-static enum AVColorSpace mov_colr_matrix(enum AVColorSpace matrix, int nclc)
-{
-    if (nclc && matrix == AVCOL_SPC_BT470BG)
-        return AVCOL_SPC_SMPTE170M;
-    // nclc reserves 0, so it cannot signal RGB
-    if ((nclc && matrix == AVCOL_SPC_RGB) ||
-        matrix == AVCOL_SPC_RESERVED || !av_color_space_name(matrix))
-        return AVCOL_SPC_UNSPECIFIED;
-    return matrix;
-}
-
 static const char *color_name(const char *name)
 {
     return name ? name : "reserved";
@@ -2880,9 +2872,14 @@ static int mov_write_colr_tag(AVFormatContext *s, AVIOContext *pb,
     if (track->mode == MODE_MOV || track->mode == MODE_MP4) {
         int nclc = track->mode == MODE_MOV;
 
-        primaries = mov_colr_primaries(track->par->color_primaries, nclc);
-        trc       = mov_colr_trc(track->par->color_trc, nclc);
-        matrix    = mov_colr_matrix(track->par->color_space, nclc);
+        if (nclc) {
+            ff_mov_csp_translate(&primaries, &trc, &matrix, 0);
+        } else {
+            primaries = ff_csp_color_code(primaries, 0);
+            trc       = ff_csp_color_code(trc, 0);
+            /* Matrix 0 signals RGB in nclx; nclc reserves it. */
+            matrix    = ff_csp_color_code(matrix, 1);
+        }
 
         if (!track->colr_warned) {
             const char *type = nclc ? "nclc" : "nclx";
@@ -3009,7 +3006,8 @@ static void find_compressor(char * compressor_name, int len, MOVTrack *track)
          track->mode == MODE_MOV ||
          track->mode == MODE_MP4) &&
         (encoder = av_dict_get(track->st->metadata, "encoder", NULL, 0))) {
-        av_strlcpy(compressor_name, encoder->value, 32);
+        memcpy(compressor_name, encoder->value,
+               utf8_prefix_len(encoder->value, len - 1));
     } else if (track->par->codec_id == AV_CODEC_ID_MPEG2VIDEO && xdcam_res) {
         int interlaced = track->par->field_order > AV_FIELD_PROGRESSIVE;
         AVStream *st = track->st;
@@ -3711,8 +3709,8 @@ static int mov_write_stbl_tag(AVFormatContext *s, AVIOContext *pb, MOVMuxContext
     mov_write_stsc_tag(pb, track);
     mov_write_stsz_tag(pb, track);
     mov_write_stco_tag(pb, track);
-    if (track->cenc.aes_ctr && !(mov->flags & FF_MOV_FLAG_FRAGMENT)) {
-        ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, 0);
+    if (track->cenc.aes_ctr && (track->entry || !(mov->flags & FF_MOV_FLAG_FRAGMENT))) {
+        ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, mov->moov_file_offset);
     }
     if (track->par->codec_id == AV_CODEC_ID_OPUS || track->par->codec_id == AV_CODEC_ID_AAC) {
         ret = mov_preroll_write_stbl_atoms(pb, track);
@@ -4642,17 +4640,56 @@ static int mov_write_udta_sdp(AVIOContext *pb, MOVTrack *track)
     return len + 24;
 }
 
-static int mov_write_track_metadata(AVIOContext *pb, AVStream *st,
-                                    const char *tag, const char *str)
+static AVDictionaryEntry *get_metadata_lang(AVDictionary *m,
+                                            const char *tag, int *lang)
+{
+    int l, len, len2;
+    AVDictionaryEntry *t, *t2 = NULL;
+    char tag2[16];
+
+    *lang = MOV_LANG_UND;
+
+    if (!(t = av_dict_get(m, tag, NULL, 0)))
+        return NULL;
+
+    len = strlen(t->key);
+    snprintf(tag2, sizeof(tag2), "%s-", tag);
+    while ((t2 = av_dict_get(m, tag2, t2, AV_DICT_IGNORE_SUFFIX))) {
+        len2 = strlen(t2->key);
+        if (len2 == len + 4 && !strcmp(t->value, t2->value)
+            && (l = ff_mov_pack_lang(&t2->key[len2 - 3])) >= 0) {
+            *lang = l;
+            return t;
+        }
+    }
+    return t;
+}
+
+static int mov_write_3gp_udta_tag(AVIOContext *pb, AVDictionary *m,
+                                  const char *tag, const char *str)
 {
     int64_t pos = avio_tell(pb);
-    AVDictionaryEntry *t = av_dict_get(st->metadata, str, NULL, 0);
-    if (!t || !utf8len(t->value))
+    int lang;
+    AVDictionaryEntry *t = get_metadata_lang(m, str, &lang);
+    if (!t || !*t->value || !mov_valid_utf8(t->value))
         return 0;
-
     avio_wb32(pb, 0);   /* size */
     ffio_wfourcc(pb, tag); /* type */
-    avio_write(pb, t->value, strlen(t->value)); /* UTF8 string value */
+    avio_wb32(pb, 0);   /* version + flags */
+    if (!strcmp(tag, "yrrc"))
+        avio_wb16(pb, atoi(t->value));
+    else {
+        avio_wb16(pb, lang); /* language */
+        avio_write(pb, t->value, strlen(t->value) + 1); /* UTF8 string value */
+        if (!strcmp(tag, "albm") &&
+            (t = av_dict_get(m, "track", NULL, 0))) {
+            char *end;
+            long track = strtol(t->value, &end, 10);
+            if (end != t->value && (!*end || *end == '/') &&
+                track >= 0 && track <= UINT8_MAX)
+                avio_w8(pb, track);
+        }
+    }
     return update_size(pb, pos);
 }
 
@@ -4716,15 +4753,17 @@ static int mov_write_track_udta_tag(AVIOContext *pb, MOVMuxContext *mov,
     int ret, size;
     uint8_t *buf;
 
-    if (!st)
+    if (!st || !(mov->mode & (MODE_MP4 | MODE_MOV | MODE_3GP)))
+        return 0;
+    if ((mov->mode & MODE_3GP) && !av_dict_get(st->metadata, "title", NULL, 0))
         return 0;
 
     ret = avio_open_dyn_buf(&pb_buf);
     if (ret < 0)
         return ret;
 
-    if (mov->mode & (MODE_MP4|MODE_MOV))
-        mov_write_track_metadata(pb_buf, st, "name", "title");
+    mov_write_3gp_udta_tag(pb_buf, st->metadata,
+                          mov->mode == MODE_MOV ? "tnam" : "titl", "title");
 
     if (mov->mode & MODE_MP4) {
         if ((ret = mov_write_track_kinds(pb_buf, st)) < 0)
@@ -4794,12 +4833,11 @@ static int mov_write_trak_tag(AVFormatContext *s, AVIOContext *pb, MOVMuxContext
             mov_write_tapt_tag(pb, track);
         }
     }
-    if ((ret = mov_write_track_udta_tag(pb, mov, st)) < 0)
-        return ret;
+    ret = mov_write_track_udta_tag(pb, mov, st);
     track->entry = entry_backup;
     track->chunkCount = chunk_backup;
     track->sample_count = sample_count_backup;
-    return update_size(pb, pos);
+    return ret < 0 ? ret : update_size(pb, pos);
 }
 
 static int mov_write_iods_tag(AVIOContext *pb, MOVMuxContext *mov)
@@ -4949,8 +4987,6 @@ static int mov_write_string_data_tag(AVIOContext *pb, const char *data, int lang
         return size;
     } else {
         avio_wb16(pb, data_len); /* string length */
-        if (!lang)
-            lang = ff_mov_iso639_to_lang("und", 1);
         avio_wb16(pb, lang);
         avio_write(pb, data, data_len);
         return data_len + 4;
@@ -5000,37 +5036,12 @@ static int mov_write_freeform_tag(AVIOContext *pb, const char *mean,
     return update_size(pb, entry_pos);
 }
 
-static AVDictionaryEntry *get_metadata_lang(AVFormatContext *s,
-                                            const char *tag, int *lang)
-{
-    int l, len, len2;
-    AVDictionaryEntry *t, *t2 = NULL;
-    char tag2[16];
-
-    *lang = 0;
-
-    if (!(t = av_dict_get(s->metadata, tag, NULL, 0)))
-        return NULL;
-
-    len = strlen(t->key);
-    snprintf(tag2, sizeof(tag2), "%s-", tag);
-    while ((t2 = av_dict_get(s->metadata, tag2, t2, AV_DICT_IGNORE_SUFFIX))) {
-        len2 = strlen(t2->key);
-        if (len2 == len + 4 && !strcmp(t->value, t2->value)
-            && (l = ff_mov_iso639_to_lang(&t2->key[len2 - 3], 1)) >= 0) {
-            *lang = l;
-            return t;
-        }
-    }
-    return t;
-}
-
 static int mov_write_string_metadata(AVFormatContext *s, AVIOContext *pb,
                                      const char *name, const char *tag,
                                      int long_style)
 {
     int lang;
-    AVDictionaryEntry *t = get_metadata_lang(s, tag, &lang);
+    AVDictionaryEntry *t = get_metadata_lang(s->metadata, tag, &lang);
     if (!t)
         return 0;
     return mov_write_string_tag(pb, name, t->value, lang, long_style);
@@ -5071,7 +5082,7 @@ static int mov_write_loci_tag(AVFormatContext *s, AVIOContext *pb)
     int64_t pos = avio_tell(pb);
     double latitude, longitude, altitude = 0;
     int32_t latitude_fix, longitude_fix, altitude_fix;
-    AVDictionaryEntry *t = get_metadata_lang(s, "location", &lang);
+    AVDictionaryEntry *t = get_metadata_lang(s->metadata, "location", &lang);
     const char *ptr, *place = "";
     int n = 0;
     static const char *astronomical_body = "earth";
@@ -5089,6 +5100,8 @@ static int mov_write_loci_tag(AVFormatContext *s, AVIOContext *pb)
         ptr += n;
     if (*ptr == '/')
         place = ptr + 1;
+    if (!mov_valid_utf8(place))
+        place = "";
 
     latitude_fix  = lrint(av_clipd((1 << 16) * latitude,  INT32_MIN, INT32_MAX));
     longitude_fix = lrint(av_clipd((1 << 16) * longitude, INT32_MIN, INT32_MAX));
@@ -5416,40 +5429,6 @@ static int ascii_to_wc(AVIOContext *pb, const uint8_t *b)
     return 0;
 }
 
-static uint16_t language_code(const char *str)
-{
-    return (((str[0] - 0x60) & 0x1F) << 10) +
-           (((str[1] - 0x60) & 0x1F) <<  5) +
-           (( str[2] - 0x60) & 0x1F);
-}
-
-static int mov_write_3gp_udta_tag(AVIOContext *pb, AVFormatContext *s,
-                                  const char *tag, const char *str)
-{
-    int64_t pos = avio_tell(pb);
-    AVDictionaryEntry *t = av_dict_get(s->metadata, str, NULL, 0);
-    if (!t || !utf8len(t->value))
-        return 0;
-    avio_wb32(pb, 0);   /* size */
-    ffio_wfourcc(pb, tag); /* type */
-    avio_wb32(pb, 0);   /* version + flags */
-    if (!strcmp(tag, "yrrc"))
-        avio_wb16(pb, atoi(t->value));
-    else {
-        avio_wb16(pb, language_code("eng")); /* language */
-        avio_write(pb, t->value, strlen(t->value) + 1); /* UTF8 string value */
-        if (!strcmp(tag, "albm") &&
-            (t = av_dict_get(s->metadata, "track", NULL, 0))) {
-            char *end;
-            long track = strtol(t->value, &end, 10);
-            if (end != t->value && (!*end || *end == '/') &&
-                track >= 0 && track <= UINT8_MAX)
-                avio_w8(pb, track);
-        }
-    }
-    return update_size(pb, pos);
-}
-
 static int mov_write_chpl_tag(AVIOContext *pb, AVFormatContext *s)
 {
     int64_t pos = avio_tell(pb);
@@ -5467,9 +5446,7 @@ static int mov_write_chpl_tag(AVIOContext *pb, AVFormatContext *s)
         avio_wb64(pb, av_rescale_q(c->start, c->time_base, (AVRational){1,10000000}));
 
         if ((t = av_dict_get(c->metadata, "title", NULL, 0))) {
-            int len = FFMIN(strlen(t->value), 255);
-            while (len > 252 && (t->value[len] & 0xC0) == 0x80)
-                len--;
+            int len = utf8_prefix_len(t->value, 255);
             avio_w8(pb, len);
             avio_write(pb, t->value, len);
         } else
@@ -5490,14 +5467,14 @@ static int mov_write_udta_tag(AVIOContext *pb, MOVMuxContext *mov,
         return ret;
 
     if (mov->mode & MODE_3GP) {
-        mov_write_3gp_udta_tag(pb_buf, s, "perf", "artist");
-        mov_write_3gp_udta_tag(pb_buf, s, "titl", "title");
-        mov_write_3gp_udta_tag(pb_buf, s, "auth", "author");
-        mov_write_3gp_udta_tag(pb_buf, s, "gnre", "genre");
-        mov_write_3gp_udta_tag(pb_buf, s, "dscp", "comment");
-        mov_write_3gp_udta_tag(pb_buf, s, "albm", "album");
-        mov_write_3gp_udta_tag(pb_buf, s, "cprt", "copyright");
-        mov_write_3gp_udta_tag(pb_buf, s, "yrrc", "date");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "perf", "artist");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "titl", "title");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "auth", "author");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "gnre", "genre");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "dscp", "comment");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "albm", "album");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "cprt", "copyright");
+        mov_write_3gp_udta_tag(pb_buf, s->metadata, "yrrc", "date");
         mov_write_loci_tag(s, pb_buf);
     } else if (mov->mode == MODE_MOV && !(mov->flags & FF_MOV_FLAG_USE_MDTA)) { // the title field breaks gtkpod with mp4 and my suspicion is that stuff is not valid in mp4
         mov_write_string_metadata(s, pb_buf, "\251ART", "artist",      0);
@@ -5547,7 +5524,7 @@ static void mov_write_psp_udta_tag(AVIOContext *pb,
         return;
     avio_wb16(pb, len * 2 + 10);        /* size */
     avio_wb32(pb, type);                /* type */
-    avio_wb16(pb, language_code(lang)); /* language */
+    avio_wb16(pb, ff_mov_pack_lang(lang)); /* language */
     avio_wb16(pb, 0x01);                /* ? */
     ascii_to_wc(pb, str);
 }
@@ -5574,7 +5551,7 @@ static int mov_write_uuidusmt_tag(AVIOContext *pb, AVFormatContext *s)
         // ?
         avio_wb16(pb, 0x0C);                 /* size */
         avio_wb32(pb, 0x0B);                 /* type */
-        avio_wb16(pb, language_code("und")); /* language */
+        avio_wb16(pb, MOV_LANG_UND);         /* language */
         avio_wb16(pb, 0x0);                  /* ? */
         avio_wb16(pb, 0x021C);               /* data */
 
@@ -5871,6 +5848,36 @@ static int mov_write_moov_tag(AVIOContext *pb, MOVMuxContext *mov,
         mov_write_pssh_tag(pb, mov->tracks[i].st);
 
     return update_size(pb, pos);
+}
+
+static int mov_write_initial_moov_tag(AVIOContext *pb, MOVMuxContext *mov,
+                                      AVFormatContext *s)
+{
+    AVIOContext *buf;
+    uint8_t *data;
+    int ret, size;
+
+    if (pb->seekable & AVIO_SEEKABLE_NORMAL)
+        return mov_write_moov_tag(pb, mov, s);
+
+    /* its sizes cannot be patched once it exceeds the output buffer */
+    ret = avio_open_dyn_buf(&buf);
+    if (ret < 0)
+        return ret;
+    mov->moov_file_offset = avio_tell(pb);
+    ret = mov_write_moov_tag(buf, mov, s);
+    mov->moov_file_offset = 0;
+    if (ret >= 0) {
+        size = mov_get_dyn_buf(buf, &data);
+        if (size < 0)
+            ret = size;
+        else {
+            avio_write(pb, data, size);
+            ret = pb->error;
+        }
+    }
+    ffio_free_dyn_buf(&buf);
+    return ret;
 }
 
 static void param_write_int(AVIOContext *pb, const char *name, int value)
@@ -6294,15 +6301,15 @@ static int mov_write_tfdt_tag(AVIOContext *pb, MOVTrack *track)
 }
 
 static int mov_write_traf_tag(AVIOContext *pb, MOVMuxContext *mov,
-                              MOVTrack *track, int64_t moof_offset,
-                              int moof_size)
+                              MOVTrack *track, int64_t moof_pos,
+                              int64_t moof_file_offset, int moof_size)
 {
     int64_t pos = avio_tell(pb);
     int i, start = 0;
     avio_wb32(pb, 0); /* size placeholder */
     ffio_wfourcc(pb, "traf");
 
-    mov_write_tfhd_tag(pb, mov, track, moof_offset);
+    mov_write_tfhd_tag(pb, mov, track, moof_file_offset);
     if (mov->mode != MODE_ISM)
         mov_write_tfdt_tag(pb, track);
     for (i = 1; i < track->entry; i++) {
@@ -6330,13 +6337,14 @@ static int mov_write_traf_tag(AVIOContext *pb, MOVMuxContext *mov,
     }
 
     if (track->cenc.aes_ctr && (mov->flags & FF_MOV_FLAG_FRAGMENT))
-        ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, moof_offset);
+        ff_mov_cenc_write_stbl_atoms(&track->cenc, pb, -moof_pos);
 
     return update_size(pb, pos);
 }
 
 static int mov_write_moof_tag_internal(AVIOContext *pb, MOVMuxContext *mov,
-                                       int tracks, int moof_size)
+                                       int tracks, int moof_size,
+                                       int64_t file_offset)
 {
     int64_t pos = avio_tell(pb);
     int i;
@@ -6354,7 +6362,7 @@ static int mov_write_moof_tag_internal(AVIOContext *pb, MOVMuxContext *mov,
             continue;
         if (track->cenc.aes_ctr && (mov->flags & FF_MOV_FLAG_FRAGMENT))
             mov_write_pssh_tag(pb, track->st);
-        mov_write_traf_tag(pb, mov, track, pos, moof_size);
+        mov_write_traf_tag(pb, mov, track, pos, file_offset + pos, moof_size);
     }
 
     return update_size(pb, pos);
@@ -6523,7 +6531,7 @@ static int mov_write_moof_tag(AVIOContext *pb, MOVMuxContext *mov, int tracks,
 
     if ((ret = ffio_open_null_buf(&avio_buf)) < 0)
         return ret;
-    mov_write_moof_tag_internal(avio_buf, mov, tracks, 0);
+    mov_write_moof_tag_internal(avio_buf, mov, tracks, 0, 0);
     moof_size = ffio_close_null_buf(avio_buf);
     if (moof_size < 0)
         return moof_size;
@@ -6546,7 +6554,26 @@ static int mov_write_moof_tag(AVIOContext *pb, MOVMuxContext *mov, int tracks,
         }
     }
 
-    return mov_write_moof_tag_internal(pb, mov, tracks, moof_size);
+    if (!(pb->seekable & AVIO_SEEKABLE_NORMAL) &&
+        (pb->direct || moof_size >= pb->buf_end - pb->buf_ptr)) {
+        uint8_t *data;
+        int size;
+
+        // Backpatch large fragment headers before sending them to a pipe.
+        // The staged header still needs the file offset for tfhd.
+        if ((ret = avio_open_dyn_buf(&avio_buf)) < 0)
+            return ret;
+        mov_write_moof_tag_internal(avio_buf, mov, tracks, moof_size, avio_tell(pb));
+        ret = size = mov_get_dyn_buf(avio_buf, &data);
+        if (ret >= 0)
+            avio_write(pb, data, size);
+        ffio_free_dyn_buf(&avio_buf);
+        if (ret < 0)
+            return ret;
+    } else {
+        mov_write_moof_tag_internal(pb, mov, tracks, moof_size, 0);
+    }
+    return pb->error;
 }
 
 static int mov_write_tfra_tag(AVIOContext *pb, MOVTrack *track)
@@ -6794,7 +6821,8 @@ static int mov_write_ftyp_tag(AVIOContext *pb, AVFormatContext *s)
         }
     }
 
-    if (mov->mode == MODE_MP4)
+    if (mov->mode == MODE_MP4 &&
+        !(mov->flags & FF_MOV_FLAG_FRAGMENT && mov->flags & FF_MOV_FLAG_DEFAULT_BASE_MOOF))
         ffio_wfourcc(pb, "mp41");
 
     if (mov->flags & FF_MOV_FLAG_DASH && mov->flags & FF_MOV_FLAG_GLOBAL_SIDX)
@@ -7197,6 +7225,32 @@ static void mov_shift_leading_pictures(MOVTrack *track)
     track->flags |= MOV_TRACK_CTTS;
 }
 
+static int mov_set_initial_moov_offsets(AVFormatContext *s, int64_t pos)
+{
+    MOVMuxContext *mov = s->priv_data;
+    int size, changed;
+
+    // The scratch moov starts at zero, but stbl saio offsets are absolute.
+    // Recount if replacing stco with co64 changes the moov size.
+    do {
+        mov->moov_file_offset = pos;
+        size = get_moov_size(s);
+        mov->moov_file_offset = 0;
+        if (size < 0)
+            return size;
+
+        changed = 0;
+        for (int i = 0; i < mov->nb_tracks; i++) {
+            MOVTrack *track = &mov->tracks[i];
+            int was_co64 = co64_required(track);
+            track->data_offset = pos + size + 8;
+            changed |= was_co64 != co64_required(track);
+        }
+    } while (changed);
+
+    return 0;
+}
+
 static int mov_flush_fragment_internal(AVFormatContext *s, int force)
 {
     MOVMuxContext *mov = s->priv_data;
@@ -7270,7 +7324,7 @@ static int mov_flush_fragment_internal(AVFormatContext *s, int force)
     if (!mov->moov_written) {
         int64_t pos = avio_tell(s->pb);
         uint8_t *buf;
-        int buf_size, moov_size;
+        int buf_size;
 
         for (i = 0; i < mov->nb_tracks; i++)
             if (!mov->tracks[i].entry && !is_cover_image(mov->tracks[i].st))
@@ -7286,19 +7340,15 @@ static int mov_flush_fragment_internal(AVFormatContext *s, int force)
                 mov_shift_leading_pictures(&mov->tracks[i]);
 
         /* An empty moov has no initial chunk offsets to calculate. */
-        if (!(mov->flags & FF_MOV_FLAG_EMPTY_MOOV)) {
-            moov_size = get_moov_size(s);
-            if (moov_size < 0)
-                return moov_size;
-            for (i = 0; i < mov->nb_tracks; i++)
-                mov->tracks[i].data_offset = pos + moov_size + 8;
-        }
+        if (!(mov->flags & FF_MOV_FLAG_EMPTY_MOOV) &&
+            (ret = mov_set_initial_moov_offsets(s, pos)) < 0)
+            return ret;
 
         avio_write_marker(s->pb, AV_NOPTS_VALUE, AVIO_DATA_MARKER_HEADER);
         if (mov->flags & FF_MOV_FLAG_DELAY_MOOV &&
             !(mov->flags & FF_MOV_FLAG_HYBRID_FRAGMENTED))
             mov_write_identification(s->pb, s);
-        if ((ret = mov_write_moov_tag(s->pb, mov, s)) < 0)
+        if ((ret = mov_write_initial_moov_tag(s->pb, mov, s)) < 0)
             return ret;
         if (mov->moov_end)
             *mov->moov_end = avio_tell(s->pb);
@@ -8624,7 +8674,9 @@ static int mov_create_chapter_track(AVFormatContext *s, int tracknum)
 
     track->mode = mov->mode;
     track->tag = MKTAG('t','e','x','t');
-    track->timescale = mov->movie_timescale;
+    track->language = MOV_LANG_UND;
+    /* A large movie timescale can overflow the chapter sample durations. */
+    track->timescale = FFMIN(mov->movie_timescale, MOV_TIMESCALE);
     track->par = avcodec_parameters_alloc();
     if (!track->par)
         return AVERROR(ENOMEM);
@@ -8654,15 +8706,27 @@ static int mov_create_chapter_track(AVFormatContext *s, int tracknum)
         AVChapter *c = s->chapters[i];
         AVDictionaryEntry *t;
 
-        int64_t end = av_rescale_q(c->end, c->time_base, (AVRational){1,mov->movie_timescale});
-        pkt->pts = pkt->dts = av_rescale_q(c->start, c->time_base, (AVRational){1,mov->movie_timescale});
-        pkt->duration = end - pkt->dts;
-
         if ((t = av_dict_get(c->metadata, "title", NULL, 0))) {
             static const char encd[12] = {
                 0x00, 0x00, 0x00, 0x0C,
                 'e',  'n',  'c',  'd',
                 0x00, 0x00, 0x01, 0x00 };
+            AVRational tb = { 1, track->timescale };
+            int64_t start, end;
+
+            /* Nero can carry chapters without a known end. */
+            if (c->end == AV_NOPTS_VALUE)
+                continue;
+            start = av_rescale_q(c->start, c->time_base, tb);
+            end   = av_rescale_q(c->end, c->time_base, tb);
+            if (start == INT64_MIN || end == INT64_MIN) {
+                av_packet_unref(pkt);
+                av_log(s, AV_LOG_ERROR, "Chapter endpoint is out of range\n");
+                return AVERROR(EINVAL);
+            }
+            pkt->pts = pkt->dts = start;
+            pkt->duration = av_sat_sub64(end, start);
+
             len      = strlen(t->value);
             pkt->size = len + 2 + 12;
             pkt->data = av_malloc(pkt->size);
@@ -8673,12 +8737,40 @@ static int mov_create_chapter_track(AVFormatContext *s, int tracknum)
             AV_WB16(pkt->data, len);
             memcpy(pkt->data + 2, t->value, len);
             memcpy(pkt->data + len + 2, encd, sizeof(encd));
-            ff_mov_write_packet(s, pkt);
+            ret = ff_mov_write_packet(s, pkt);
             av_freep(&pkt->data);
+            /* check_pkt() moves an excessive forward gap to the previous DTS + 1. */
+            if (ret >= 0 && pkt->dts < start) {
+                av_packet_unref(pkt);
+                av_log(s, AV_LOG_ERROR, "Chapter start is out of range\n");
+                return AVERROR(EINVAL);
+            }
         }
     }
 
     av_packet_unref(mov->pkt);
+
+    /* A lone sample at DTS zero includes the chapter's initial offset. */
+    if (track->entry == 1 && track->track_duration > INT_MAX) {
+        av_log(s, AV_LOG_ERROR, "Chapter sample duration is too large\n");
+        return AVERROR(EINVAL);
+    }
+
+    if (track->entry && (mov->flags & FF_MOV_FLAG_EMPTY_MOOV) &&
+        ((mov->flags & FF_MOV_FLAG_GLOBAL_SIDX && !(mov->flags & FF_MOV_FLAG_HYBRID_FRAGMENTED)) ||
+         mov_has_local_sidx(mov))) {
+        /* All chapter samples are in the first fragment. Account for the
+         * final duration estimate and the index's clipping at PTS zero. */
+        int64_t end = track->end_pts;
+        int64_t start = FFMAX(track->cluster[0].dts, 0);
+
+        if (track->entry > 1 && !get_cluster_duration(track, track->entry - 1))
+            end = av_sat_add64(end, get_cluster_duration(track, track->entry - 2));
+        if (end > start && (uint64_t)end - start > UINT32_MAX) {
+            av_log(s, AV_LOG_ERROR, "Chapter segment index duration is too large\n");
+            return AVERROR(EINVAL);
+        }
+    }
 
     return 0;
 }
@@ -8706,6 +8798,7 @@ static int mov_create_timecode_track(AVFormatContext *s, int index, int src_inde
     /* tmcd track based on video stream */
     track->mode      = mov->mode;
     track->tag       = MKTAG('t','m','c','d');
+    track->language  = MOV_LANG_UND;
     track->src_track = av_malloc(sizeof(*track->src_track));
     if (!track->src_track)
         return AVERROR(ENOMEM);
@@ -9003,6 +9096,8 @@ static int mov_init_iamf_track(AVFormatContext *s)
 static int mov_init(AVFormatContext *s)
 {
     MOVMuxContext *mov = s->priv_data;
+    int use_cenc = mov->encryption_scheme_str &&
+                   !strcmp(mov->encryption_scheme_str, "cenc-aes-ctr");
     int has_iamf = 0;
     int i, ret;
 
@@ -9105,6 +9200,12 @@ static int mov_init(AVFormatContext *s)
     if (!mov->use_editlist && s->avoid_negative_ts == AVFMT_AVOID_NEG_TS_AUTO &&
         !(mov->flags & FF_MOV_FLAG_NEGATIVE_CTS_OFFSETS))
         s->avoid_negative_ts = AVFMT_AVOID_NEG_TS_MAKE_ZERO;
+
+    /* Fragment-relative auxiliary offsets require an explicit moof
+     * base. Preserve the existing PIFF addressing in ISMV. */
+    if (use_cenc && mov->flags & FF_MOV_FLAG_FRAGMENT &&
+        mov->flags & FF_MOV_FLAG_OMIT_TFHD_OFFSET && mov->mode != MODE_ISM)
+        mov->flags |= FF_MOV_FLAG_DEFAULT_BASE_MOOF;
 
     /* Clear the omit_tfhd_offset flag if default_base_moof is set;
      * if the latter is set that's enough and omit_tfhd_offset doesn't
@@ -9286,8 +9387,32 @@ static int mov_init(AVFormatContext *s)
     }
 
     if (mov->encryption_scheme_str != NULL && strcmp(mov->encryption_scheme_str, "none") != 0) {
-        if (strcmp(mov->encryption_scheme_str, "cenc-aes-ctr") == 0) {
+        if (use_cenc) {
+            if (mov->mode == MODE_MOV) {
+                av_log(s, AV_LOG_ERROR, "Common encryption is not supported in QuickTime MOV\n");
+                return AVERROR(EINVAL);
+            }
+            if (mov->flags & FF_MOV_FLAG_HYBRID_FRAGMENTED) {
+                av_log(s, AV_LOG_ERROR, "Common encryption is not supported with hybrid_fragmented\n");
+                return AVERROR(EINVAL);
+            }
             mov->encryption_scheme = MOV_ENC_CENC_AES_CTR;
+
+            if (mov->flags & FF_MOV_FLAG_FRAGMENT &&
+                mov->flags & FF_MOV_FLAG_DEFAULT_BASE_MOOF && mov->major_brand) {
+                static const char early_brands[][5] = {
+                    "isom", "avc1", "iso2", "iso3", "iso4", "mp41",
+                };
+                for (int i = 0; i < FF_ARRAY_ELEMS(early_brands); i++) {
+                    if (!strncmp(mov->major_brand, early_brands[i], 4)) {
+                        av_log(s, AV_LOG_WARNING,
+                               "Brand %.4s conflicts with default-base-is-moof. "
+                               "For MP4, omit -brand to select the default.\n",
+                               mov->major_brand);
+                        break;
+                    }
+                }
+            }
 
             if (mov->encryption_key_len != AES_CTR_KEY_SIZE) {
                 av_log(s, AV_LOG_ERROR, "Invalid encryption key len %d expected %d\n",
@@ -9337,7 +9462,9 @@ static int mov_init(AVFormatContext *s)
             track->par = st->codecpar;
         }
 
-        movie_timescale = av_gcd_q(movie_timescale, st->time_base, INT_MAX, (AVRational){1,0});
+        /* Cover images are metadata and have no presentation timeline. */
+        if (!is_cover_image(st))
+            movie_timescale = av_gcd_q(movie_timescale, st->time_base, INT_MAX, (AVRational){1,0});
     }
     if (!movie_timescale.den)
         movie_timescale = MOV_TIMESCALE_Q;
@@ -9349,13 +9476,19 @@ static int mov_init(AVFormatContext *s)
         AVStream *st= s->streams[i];
         MOVTrack *track = st->priv_data;
         AVDictionaryEntry *lang = av_dict_get(st->metadata, "language", NULL,0);
+        size_t lang_len = lang ? strcspn(lang->value, ",-") : 0;
+        char primary[4] = { 0 };
 
         if (!track)
             continue;
 
-        track->language = ff_mov_iso639_to_lang(lang?lang->value:"und", mov->mode!=MODE_MOV);
+        /* Use the primary subtag of the first language. */
+        if (lang_len < sizeof(primary))
+            for (size_t j = 0; j < lang_len; j++)
+                primary[j] = av_tolower(lang->value[j]);
+        track->language = ff_mov_pack_lang(primary);
         if (track->language < 0)
-            track->language = 32767;  // Unspecified Macintosh language code
+            track->language = MOV_LANG_UND;
         track->mode = mov->mode;
         if (track->mode == MODE_MP4 &&
             s->strict_std_compliance >= FF_COMPLIANCE_STRICT &&
@@ -9494,8 +9627,7 @@ static int mov_init(AVFormatContext *s)
                 }
             }
             if (track->par->codec_id == AV_CODEC_ID_FLAC ||
-                track->par->codec_id == AV_CODEC_ID_TRUEHD ||
-                track->par->codec_id == AV_CODEC_ID_OPUS) {
+                track->par->codec_id == AV_CODEC_ID_TRUEHD) {
                 if (track->mode != MODE_MP4) {
                     av_log(s, AV_LOG_ERROR, "%s only supported in MP4.\n", avcodec_get_name(track->par->codec_id));
                     return AVERROR(EINVAL);
@@ -9818,7 +9950,7 @@ static int mov_write_header(AVFormatContext *s)
 
     if (mov->flags & FF_MOV_FLAG_EMPTY_MOOV &&
         !(mov->flags & FF_MOV_FLAG_DELAY_MOOV)) {
-        if ((ret = mov_write_moov_tag(pb, mov, s)) < 0)
+        if ((ret = mov_write_initial_moov_tag(pb, mov, s)) < 0)
             return ret;
         mov->moov_written = 1;
         if (mov->moov_end)

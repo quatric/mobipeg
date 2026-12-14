@@ -298,7 +298,7 @@ static void get_pm_factor(AVFilterContext *ctx, float *f)
 static int comparef(const void *a, const void *b)
 {
     const float *aa = a, *bb = b;
-    return round(aa - bb);
+    return FFDIFFSIGN(*aa, *bb);
 }
 
 static void get_median_factor(AVFilterContext *ctx, float *f)
@@ -424,6 +424,11 @@ static int request_frame(AVFilterLink *outlink)
         if (!buf)
             return AVERROR(ENOMEM);
 
+        if (!s->eof && s->mode == MEDIAN) {
+            // the window never filled, repeat the last frame like the drain does
+            for (int i = s->available; i < s->size; i++)
+                s->luminance[i] = s->luminance[s->available - 1];
+        }
         s->eof = 1;
         ret = filter_frame(ctx->inputs[0], buf);
         s->available--;

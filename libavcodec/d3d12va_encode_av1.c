@@ -1157,7 +1157,13 @@ static int d3d12va_encode_av1_configure(AVCodecContext *avctx)
         priv->q_idx_idr = fixed_qp_key;
         priv->q_idx_p   = fixed_qp_inter;
         priv->q_idx_b   = fixed_qp_b;
-
+    } else {
+        /* Non-CQP: use a mid-range base_q_idx so AV1 does not
+         * infer lossless mode.  Post-encode values overwrite this
+         * on drivers that advertise FLAG_QUANTIZATION. */
+        priv->q_idx_idr = 110;
+        priv->q_idx_p   = 110;
+        priv->q_idx_b   = 110;
     }
 
     // GOP configuration for AV1
@@ -1365,8 +1371,20 @@ static int d3d12va_encode_av1_init_picture_params(AVCodecContext *avctx,
     for (phys = 0, i = 0; i < 2; i++) {
         for (j = 0; j < pic->nb_refs[i]; j++) {
             D3D12VAEncodeAV1Picture *hr = pic->refs[i][j]->codec_priv;
-            d3d12va_pic->pic_ctl.pAV1PicData->ReferenceFramesReconPictureDescriptors[hr->slot]
-                .ReconstructedPictureResourceIndex = phys++;
+            D3D12_VIDEO_ENCODER_AV1_REFERENCE_PICTURE_DESCRIPTOR *desc =
+                &d3d12va_pic->pic_ctl.pAV1PicData->ReferenceFramesReconPictureDescriptors[hr->slot];
+
+            ref = pic->refs[i][j];
+            desc->ReconstructedPictureResourceIndex = phys++;
+
+            /* Match the layer indices submitted for the reference picture. */
+            desc->TemporalLayerIndexPlus1 = 1;
+            desc->SpatialLayerIndexPlus1  = 1;
+            desc->OrderHint    = (uint8_t)(ref->display_order - hr->last_idr_frame);
+            desc->PictureIndex = ref->display_order;
+            desc->FrameType    = ref->type == FF_HW_PICTURE_TYPE_IDR ?
+                                 D3D12_VIDEO_ENCODER_AV1_FRAME_TYPE_KEY_FRAME :
+                                 D3D12_VIDEO_ENCODER_AV1_FRAME_TYPE_INTER_FRAME;
         }
     }
 
@@ -1410,6 +1428,7 @@ static int d3d12va_encode_av1_init_picture_params(AVCodecContext *avctx,
     d3d12va_pic->pic_ctl.pAV1PicData->SpatialLayerIndexPlus1 = hpic->spatial_id + 1;
     d3d12va_pic->pic_ctl.pAV1PicData->PictureIndex = pic->display_order;
     d3d12va_pic->pic_ctl.pAV1PicData->OrderHint = fh->order_hint;
+    d3d12va_pic->pic_ctl.pAV1PicData->Quantization.BaseQIndex = fh->base_q_idx;
     d3d12va_pic->pic_ctl.pAV1PicData->InterpolationFilter = D3D12_VIDEO_ENCODER_AV1_INTERPOLATION_FILTERS_SWITCHABLE;
     d3d12va_pic->pic_ctl.pAV1PicData->PrimaryRefFrame = fh->primary_ref_frame;
     if (fh->error_resilient_mode)

@@ -112,10 +112,22 @@ int ff_http_do_new_request(URLContext *h, const char *uri);
  * @param options  A dictionary filled with HTTP options. On return
  * this parameter will be destroyed and replaced with a dict containing options
  * that were not found. May be NULL.
+ * @param can_reopen set to 0 when the request failed and a new connection
+ * would not change that, because HTTP has handled the failure. May be NULL.
  * @return a negative value if an error condition occurred, 0
  * otherwise
  */
-int ff_http_do_new_request2(URLContext *h, const char *uri, AVDictionary **options);
+int ff_http_do_new_request2(URLContext *h, const char *uri, AVDictionary **options,
+                            int *can_reopen);
+
+/**
+ * Key of an option for the open of an http URL and for
+ * ff_http_do_new_request2(). The request is not retried on a network error or
+ * on an HTTP error status. The key is consumed by that request, so later
+ * requests of the context, such as those of a seek or a reconnect, are retried
+ * as configured.
+ */
+#define FF_HTTP_SKIP_OPEN_RETRIES "http_skip_open_retries"
 
 const char* ff_http_get_new_location(URLContext *h);
 

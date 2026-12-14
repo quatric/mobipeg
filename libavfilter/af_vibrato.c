@@ -141,13 +141,13 @@ static int config_input(AVFilterLink *inlink)
     s->channels = inlink->ch_layout.nb_channels;
     s->buf_size = lrint(inlink->sample_rate * 0.005 + 0.5);
     for (c = 0; c < s->channels; c++) {
-        s->buf[c] = av_malloc_array(s->buf_size, sizeof(*s->buf[c]));
+        s->buf[c] = av_calloc(s->buf_size, sizeof(*s->buf[c]));
         if (!s->buf[c])
             return AVERROR(ENOMEM);
     }
     s->buf_index = 0;
 
-    s->wave_table_size = lrint(inlink->sample_rate / s->freq + 0.5);
+    s->wave_table_size = lrint(FFMIN(inlink->sample_rate / s->freq + 0.5, INT_MAX));
     s->wave_table = av_malloc_array(s->wave_table_size, sizeof(*s->wave_table));
     if (!s->wave_table)
         return AVERROR(ENOMEM);

@@ -1303,6 +1303,12 @@ Following syntax is required.
 sftp://[user[:password]@@]server[:port]/path/to/remote/resource.mpeg
 @end example
 
+The URL path is percent-decoded once. For example, @code{My%20Movie.mkv}
+expands to @code{My Movie.mkv}. Encode literal percent signs as @code{%25};
+for example, @code{My%2520Movie.mkv} expands to @code{My%20Movie.mkv}.
+Literal @code{+} characters remain unchanged. A path containing an encoded
+NUL byte (@code{%00}) is rejected.
+
 This protocol accepts the following options.
 
 @table @option
@@ -2373,6 +2379,11 @@ setups.)
 @item key_file, key=@var{filename}
 A file containing the private key for the certificate.
 
+@item peer_fp=@var{fingerprint}
+Fail the handshake unless the SHA-256 fingerprint of the peer certificate
+equals @var{fingerprint}, given as colon-separated hex bytes.
+Supported with OpenSSL, GnuTLS and mbedTLS only.
+
 @item listen=@var{1|0}
 If enabled, listen for connections on the provided port, and assume
 the server role in the handshake instead of the client role.
@@ -2453,6 +2464,11 @@ setups.)
 
 @item key_file, key=@var{filename}
 A file containing the private key for the certificate.
+
+@item peer_fp=@var{fingerprint}
+Fail the handshake unless the SHA-256 fingerprint of the peer certificate
+equals @var{fingerprint}, given as colon-separated hex bytes.
+Supported with OpenSSL, GnuTLS and mbedTLS only.
 
 @item cert_pem=@var{string}
 Certificate PEM string

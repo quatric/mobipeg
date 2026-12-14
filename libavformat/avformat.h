@@ -2557,7 +2557,8 @@ int av_read_frame(AVFormatContext *s, AVPacket *pkt);
  * @param flags        flags which select direction and seeking mode
  *
  * With AVSEEK_FLAG_PREROLL set, timestamp moves back by the audio pre-roll,
- * which is discarded after the seek, as with avformat_seek_file().
+ * which is discarded after the seek, and a demuxer may land on an earlier
+ * keyframe for video recovery, as with avformat_seek_file().
  *
  * @return >= 0 on success
  */
@@ -2590,6 +2591,13 @@ int av_seek_frame(AVFormatContext *s, int stream_index, int64_t timestamp,
  * may be left. max_ts moves back as much, unless it is INT64_MAX. If that
  * seek fails, the seek is done to ts.
  *
+ * With AVSEEK_FLAG_PREROLL, a demuxer may also land on an earlier keyframe
+ * when the signalled recovery point of the one before ts comes after ts, as
+ * long as the recovery point is not before min_ts. The MP4/MOV demuxer does
+ * it for video key samples whose codec parser tracks recovery points, as
+ * with intra refresh, parsing at most 300 samples and 64 MiB per stream and
+ * in the fragments already read.
+ *
  * The first packet read after a seek from an audio stream carries
  * AV_PKT_DATA_SKIP_SAMPLES side data to discard the rest of the priming
  * (AVCodecParameters.initial_padding) if the seek landed inside it. With
@@ -2615,7 +2623,12 @@ int avformat_seek_file(AVFormatContext *s, int stream_index, int64_t min_ts, int
  * Discard all internally buffered data. This can be useful when dealing with
  * discontinuities in the byte stream. Generally works only with formats that
  * can resync. This includes headerless formats like MPEG-TS/TS but should also
- * work with NUT, Ogg and in a limited way AVI for example.
+ * work with NUT, Ogg and in a limited way AVI for example. Ogg and NUT keep
+ * their demuxer-private read state if the position of s->pb has not changed
+ * since the last read, including after a seek to that same position; generic
+ * packet queues and stream parser state are still flushed. After a
+ * discontinuity, NUT may skip metadata updates before it reaches the next
+ * syncpoint.
  *
  * The set of streams, the detected duration, stream parameters and codecs do
  * not change when calling this function. If you want a complete reset, it's
@@ -2750,7 +2763,7 @@ void avformat_close_input(AVFormatContext **s);
 #define AVSEEK_FLAG_BYTE     2 ///< seeking based on position in bytes
 #define AVSEEK_FLAG_ANY      4 ///< seek to any frame, even non-keyframes
 #define AVSEEK_FLAG_FRAME    8 ///< seeking based on frame number
-#define AVSEEK_FLAG_PREROLL 16 ///< move the target back by the audio pre-roll, see avformat_seek_file()
+#define AVSEEK_FLAG_PREROLL 16 ///< move the target back by the audio pre-roll and land before the video recovery point, see avformat_seek_file()
 
 /**
  * @addtogroup lavf_encoding

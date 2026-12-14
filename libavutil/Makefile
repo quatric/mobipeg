@@ -289,6 +289,7 @@ TESTPROGS = adler32                                                     \
             file                                                        \
             fifo                                                        \
             film_grain_params                                           \
+            frame                                                       \
             hash                                                        \
             hdr_dynamic_metadata                                        \
             hdr_dynamic_vivid_metadata                                  \

@@ -23,6 +23,8 @@
 
 #include <stdint.h>
 
+#include "libavcodec/avcodec.h"
+
 #include "packet_internal.h"
 
 #include "avformat.h"
@@ -130,6 +132,22 @@ typedef struct FFFormatContext {
      * scoped to this context.
      */
     struct CurlLoop *curl_loop;
+
+    /**
+     * Set while a seek with AVSEEK_FLAG_PREROLL runs, for a demuxer to land
+     * on a keyframe from which the pictures are whole at the target. The
+     * flag itself is not passed to the demuxer.
+     */
+    int seek_has_preroll_flag;
+    /**
+     * The requested timestamp of that seek, before the pre-roll moves it
+     * back, and its lower bound, INT64_MIN when it has none, in the time
+     * base of the seek. The first whole picture decoded from the keyframe
+     * must come between them.
+     */
+    int64_t seek_ts;
+    int64_t seek_min_ts;
+    AVRational seek_time_base;
 } FFFormatContext;
 
 static av_always_inline FFFormatContext *ffformatcontext(AVFormatContext *s)
@@ -346,6 +364,10 @@ typedef struct FFStream {
     enum AVStreamParseType need_parsing;
     /** The buffered parser output already had its leading-only skip removed. */
     int parse_skip_filtered;
+    /** Start offset of the oldest packet in the parser's descriptor ring. */
+    int64_t parse_flags_start;
+    /** Parser descriptor slots, followed by the pending frame's flags. */
+    uint8_t parse_flags[AV_PARSER_PTS_NB + 1];
     struct AVCodecParserContext *parser;
 
     /**

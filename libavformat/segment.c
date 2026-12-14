@@ -377,10 +377,14 @@ static int segment_end(AVFormatContext *s, int write_trailer, int is_last)
     if (!oc || !oc->pb)
         return AVERROR(EINVAL);
 
-    ret = av_write_frame(oc, NULL);
-    /* Finish pending media before rotating a shared-header output. */
-    if (ret == 0 && !write_trailer)
+    /* Ogg marks its last page EOS in its trailer. */
+    if (!write_trailer ||
+        !(ffofmt(oc->oformat)->flags_internal & FF_OFMT_FLAG_NO_PRE_TRAILER_FLUSH)) {
         ret = av_write_frame(oc, NULL);
+        /* Finish pending media before rotating a shared-header output. */
+        if (ret == 0 && !write_trailer)
+            ret = av_write_frame(oc, NULL);
+    }
     if (ret >= 0 && write_trailer)
         ret = av_write_trailer(oc);
 
@@ -855,9 +859,14 @@ static int seg_write_header(AVFormatContext *s)
     }
 
     if (!seg->write_header_trailer || seg->header_filename) {
+        /* Write out what the muxer holds of the headers. */
+        ret = av_write_frame(oc, NULL);
+        if (ret < 0)
+            return ret;
         if (seg->header_filename) {
-            av_write_frame(oc, NULL);
-            ff_format_io_close(oc, &oc->pb);
+            ret = ff_format_io_close(oc, &oc->pb);
+            if (ret < 0)
+                return ret;
         } else {
             close_null_ctxp(&oc->pb);
             seg->is_nullctx = 0;

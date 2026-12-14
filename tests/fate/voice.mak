@@ -66,7 +66,16 @@ FATE_G723_1 += fate-g723_1-dec-14
 fate-g723_1-dec-14: CMD = framecrc -postfilter 0 -i $(TARGET_SAMPLES)/g723_1/lost-start.tco -af aresample
 
 FATE_VOICE-$(call FRAMECRC, G723_1, G723_1, ARESAMPLE_FILTER) += $(FATE_G723_1)
-fate-g723_1: $(FATE_G723_1)
+
+# Ten frames of alternating full-scale S16 samples, checked against the
+# ITU-T fixed-point encoder at 6.3 kbit/s.
+FATE_G723_1_ENC-$(call ENCMUX, G723_1, G723_1, AEVALSRC_FILTER ARESAMPLE_FILTER FILE_PROTOCOL) += \
+    fate-g723_1-enc-loud fate-g723_1-enc-nohighpass
+fate-g723_1-enc-nohighpass: ENCOPTS = -highpass 0
+fate-g723_1-enc-loud fate-g723_1-enc-nohighpass: CMD = md5 -filter_complex "aevalsrc=(-1)^n:s=8000:n=240:d=0.3,aresample=osf=s16" -c:a g723_1 $(ENCOPTS) -f g723_1
+
+FATE_FFMPEG += $(FATE_G723_1_ENC-yes)
+fate-g723_1: $(FATE_G723_1) $(FATE_G723_1_ENC-yes)
 
 FATE_G726 += fate-g726-encode-2bit
 fate-g726-encode-2bit: CMD = enc_dec_pcm wav framemd5 s16le $(SRC) -c:a g726 -b:a 16k
@@ -105,12 +114,11 @@ fate-gsm: $(FATE_GSM-yes)
 FATE_VOICE-$(call PCM, QCP, QCELP, ARESAMPLE_FILTER) += fate-qcelp
 fate-qcelp: CMD = pcm -i $(TARGET_SAMPLES)/qcp/0036580847.QCP
 fate-qcelp: CMP = oneoff
-fate-qcelp: REF = $(SAMPLES)/qcp/0036580847.pcm
+fate-qcelp: REF = $(SAMPLES)/qcp/0036580847-is733.pcm
+fate-qcelp: FUZZ = 2
 
-FATE_VOICE-$(call PCM, WAV, TRUESPEECH) += fate-truespeech
-fate-truespeech: CMD = pcm -i $(TARGET_SAMPLES)/truespeech/a6.wav
-fate-truespeech: CMP = oneoff
-fate-truespeech: REF = $(SAMPLES)/truespeech/a6.pcm
+FATE_VOICE-$(call DEMDEC, WAV, TRUESPEECH, PCM_S16LE_ENCODER PCM_S16LE_MUXER) += fate-truespeech
+fate-truespeech: CMD = md5 -i $(TARGET_SAMPLES)/truespeech/a6.wav -bitexact -f s16le
 
 # This test reproduces a float-cast-overflow in the comfortnoise decoder
 # (cngdec.c) when fed with a 24-byte all-zero G.723.1 frame.

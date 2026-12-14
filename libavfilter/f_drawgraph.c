@@ -169,7 +169,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
     AVFrame *out = s->out;
     AVFrame *clone = NULL;
     int64_t in_pts, out_pts, in_duration;
-    int i;
+    int i, new_column = 1;
 
     if (s->slide == 4 && s->nb_values >= s->values_size[0] / sizeof(float)) {
         float *ptr;
@@ -243,7 +243,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
         fg = av_expr_eval(s->fg_expr[i], values, NULL);
         bg = AV_RN32(s->bg);
 
-        if (i == 0 && (s->x >= outlink->w || s->slide == 3)) {
+        if (new_column && (s->x >= outlink->w || s->slide == 3)) {
             if (s->slide == 0 || s->slide == 1)
                 s->x = 0;
 
@@ -271,7 +271,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
 
         switch (s->mode) {
         case 0:
-            if (i == 0 && (s->slide > 0))
+            if (new_column && (s->slide > 0))
                 for (j = 0; j < outlink->h; j++)
                     draw_dot(bg, x, j, out);
 
@@ -287,7 +287,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
             }
             break;
         case 1:
-            if (i == 0 && (s->slide > 0))
+            if (new_column && (s->slide > 0))
                 for (j = 0; j < outlink->h; j++)
                     draw_dot(bg, x, j, out);
             draw_dot(fg, x, y, out);
@@ -298,7 +298,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
                 s->prev_y[i] = y;
             }
 
-            if (i == 0 && (s->slide > 0)) {
+            if (new_column && (s->slide > 0)) {
                 for (j = 0; j < y; j++)
                     draw_dot(bg, x, j, out);
                 for (j = outlink->h - 1; j > y; j--)
@@ -314,6 +314,7 @@ static int filter_frame(AVFilterLink *inlink, AVFrame *in)
             s->prev_y[i] = y;
             break;
         }
+        new_column = 0;
     }
 
     s->nb_values++;
@@ -352,7 +353,7 @@ static int request_frame(AVFilterLink *outlink)
 
     if (s->slide == 4 && ret == AVERROR_EOF && s->nb_values > 0) {
         s->x = l = 0;
-        step = ceil(s->nb_values / (float)s->w);
+        step = (s->nb_values + s->w - 1) / s->w;
 
         for (k = 0; k < s->nb_values; k++) {
             for (i = 0; i < 4; i++) {

@@ -2,6 +2,15 @@ FATE_LIBAVFORMAT += fate-codecstring
 fate-codecstring: libavformat/tests/codecstring$(EXESUF)
 fate-codecstring: CMD = run libavformat/tests/codecstring$(EXESUF)
 
+# avformat_flush() on the files written by fate-lavf-ogg and fate-lavf-nut
+FATE_DEMUX_FLUSH := $(filter fate-lavf-nut, $(FATE_LAVF_CONTAINER)) \
+                    $(if $(call ALLYES,FLAC_PARSER),$(filter fate-lavf-ogg,$(FATE_LAVF_AUDIO)))
+FATE_DEMUX_FLUSH := $(FATE_DEMUX_FLUSH:fate-lavf-%=fate-demux-flush-%)
+$(FATE_DEMUX_FLUSH): fate-demux-flush-%: fate-lavf-% libavformat/tests/demux_flush$(EXESUF)
+$(FATE_DEMUX_FLUSH): CMD = run libavformat/tests/demux_flush$(EXESUF) $(TARGET_PATH)/tests/data/lavf/lavf.$(@:fate-demux-flush-%=%) $(@:fate-demux-flush-%=%)
+$(FATE_DEMUX_FLUSH:fate-demux-flush-%=fate-lavf-%): KEEP_FILES ?= 1
+FATE_LIBAVFORMAT-$(CONFIG_FFMPEG) += $(FATE_DEMUX_FLUSH)
+
 FATE_LIBAVFORMAT += fate-demux-probe
 fate-demux-probe: libavformat/tests/demux_probe$(EXESUF)
 fate-demux-probe: CMD = run libavformat/tests/demux_probe$(EXESUF)
@@ -63,6 +72,10 @@ fate-http-status-line: CMD = run libavformat/tests/http$(EXESUF) $(FATE_HTTP_STA
 FATE_LIBAVFORMAT-$(CONFIG_HTTP_PROTOCOL) += fate-httpcookie
 fate-httpcookie: libavformat/tests/httpcookie$(EXESUF)
 fate-httpcookie: CMD = run libavformat/tests/httpcookie$(EXESUF)
+
+FATE_LIBAVFORMAT-$(CONFIG_LIBSSH_PROTOCOL) += fate-libssh-decode-path
+fate-libssh-decode-path: libavformat/tests/libssh$(EXESUF)
+fate-libssh-decode-path: CMD = run libavformat/tests/libssh$(EXESUF)
 
 FATE_LIBAVFORMAT-$(CONFIG_NETWORK) += fate-noproxy
 fate-noproxy: libavformat/tests/noproxy$(EXESUF)
@@ -126,6 +139,16 @@ fate-parse-skip-samples: libavformat/tests/parse_skip_samples$(EXESUF)
 fate-parse-skip-samples: CMD = run libavformat/tests/parse_skip_samples$(EXESUF) $(TARGET_SAMPLES)/ac3/millers_crossing_4.0.ac3
 
 FATE_EXTERN += $(FATE_LIBAVFORMAT_SAMPLES-yes)
+
+# 103-byte BRSTM with samples_per_block set to zero
+BRSTM_ZERO_SAMPLES_1 = UlNUTf7/AQAAAABnAA5IRUFEAAAAUAAAAAAAAAAYAAAAAAAAAAAAAAAAAAAAAAAAAQAfQAAA
+BRSTM_ZERO_SAMPLES_2 = AAAAAAAAAAEAAABmAAAAAQAAAAEAAAAAAAAAAQAAAAEAAAABAAAAAERBVEEAAAAJAA==
+BRSTM_DATA_URI = data:application/octet-stream;base64,
+BRSTM_ZERO_SAMPLES_URI = $(BRSTM_DATA_URI)$(BRSTM_ZERO_SAMPLES_1)$(BRSTM_ZERO_SAMPLES_2)
+FATE_LIBAVFORMAT-$(call ALLYES, BRSTM_DEMUXER DATA_PROTOCOL FFPROBE) += fate-brstm-zero-samples-per-block
+fate-brstm-zero-samples-per-block: ffprobe$(PROGSSUF)$(EXESUF)
+fate-brstm-zero-samples-per-block: CMD = probe -v quiet -show_error -of default=nw=1 \
+    "$(BRSTM_ZERO_SAMPLES_URI)" || true
 
 FATE_LIBAVFORMAT += $(FATE_LIBAVFORMAT-yes)
 FATE-$(CONFIG_AVFORMAT) += $(FATE_LIBAVFORMAT)

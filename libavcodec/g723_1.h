@@ -108,7 +108,7 @@ typedef struct HFParam {
  * Optimized fixed codebook excitation parameters
  */
 typedef struct FCBParam {
-    int64_t min_err;
+    int32_t max_err;
     int amp_index;
     int grid_index;
     int dirac_train;
@@ -154,11 +154,15 @@ typedef struct G723_1_ChannelContext {
     int16_t perf_iir_mem[LPC_ORDER];       ///< and iir memories
 
     int16_t harmonic_mem[PITCH_MAX];
+
+    int32_t tame_err[5];                   ///< taming excitation error estimates
+    unsigned sine_det;                     ///< sine wave detector history
 } G723_1_ChannelContext;
 
 typedef struct G723_1_Context {
     AVClass *class;
     int postfilter;
+    int highpass;
 
     G723_1_ChannelContext ch[2];
 } G723_1_Context;
@@ -178,6 +182,9 @@ int ff_g723_1_scale_vector(int16_t *dst, const int16_t *vector, int length);
 int ff_g723_1_normalize_bits(int num, int width);
 
 int ff_g723_1_dot_product(const int16_t *a, const int16_t *b, int length);
+
+/** Like ff_g723_1_dot_product(), for samples from ff_g723_1_scale_vector(). */
+int ff_g723_1_dot_product_scaled(const int16_t *a, const int16_t *b, int length);
 
 /**
  * Get delayed contribution from the previous excitation vector.

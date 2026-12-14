@@ -621,6 +621,18 @@ and slightly improves compression.
 
 @end table
 
+@section g723_1
+
+ITU-T G.723.1 encoder, 6.3 kbit/s only.
+
+@subsection Options
+
+@table @option
+@item highpass @var{boolean}
+Remove the DC component of the input with a high-pass filter. Enabled by
+default; disable it for input that is already filtered.
+@end table
+
 @anchor{opusenc}
 @section opus
 
@@ -1170,6 +1182,11 @@ The following options are supported by the libshine wrapper. The
 @item b (@emph{-b})
 Set bitrate expressed in bits/s for CBR. @command{shineenc} @option{-b} option
 is expressed in kilobits/s.
+
+@item compression_level (@emph{-Q})
+Set the quality with shine 4.0 and later: @samp{0} is the fast path without
+the psychoacoustic model, @samp{1} enables the model and is the default.
+Ignored with shine 3.x.
 
 @end table
 

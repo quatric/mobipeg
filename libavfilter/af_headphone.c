@@ -187,13 +187,13 @@ static int headphone_convolute(AVFilterContext *ctx, void *arg, int jobnr, int n
 
             read = (wr - (ir_len - 1)) & modulo;
 
-            if (read + ir_len < buffer_length) {
+            if (read + ir_len <= buffer_length) {
                 memcpy(temp_src, bptr + read, ir_len * sizeof(*temp_src));
             } else {
-                int len = FFMIN(air_len - (read % ir_len), buffer_length - read);
+                int len = buffer_length - read;
 
                 memcpy(temp_src, bptr + read, len * sizeof(*temp_src));
-                memcpy(temp_src + len, bptr, (air_len - len) * sizeof(*temp_src));
+                memcpy(temp_src + len, bptr, (ir_len - len) * sizeof(*temp_src));
             }
 
             dst[0] += s->scalarproduct_float(cur_ir, temp_src, FFALIGN(ir_len, 32));
@@ -440,8 +440,8 @@ static int convert_coeffs(AVFilterContext *ctx, AVFilterLink *inlink)
         s->temp_src[0] = av_calloc(s->air_len, sizeof(float));
         s->temp_src[1] = av_calloc(s->air_len, sizeof(float));
 
-        s->data_ir[0] = av_calloc(nb_hrir_channels * s->air_len, sizeof(*s->data_ir[0]));
-        s->data_ir[1] = av_calloc(nb_hrir_channels * s->air_len, sizeof(*s->data_ir[1]));
+        s->data_ir[0] = av_calloc(nb_hrir_channels, s->air_len * sizeof(*s->data_ir[0]));
+        s->data_ir[1] = av_calloc(nb_hrir_channels, s->air_len * sizeof(*s->data_ir[1]));
         if (!s->data_ir[0] || !s->data_ir[1] || !s->temp_src[0] || !s->temp_src[1]) {
             ret = AVERROR(ENOMEM);
             goto fail;
@@ -472,8 +472,8 @@ static int convert_coeffs(AVFilterContext *ctx, AVFilterLink *inlink)
 
             s->hrir_map[i] = idx;
             if (s->type == TIME_DOMAIN) {
-                float *data_ir_l = s->data_ir[0] + idx * s->air_len;
-                float *data_ir_r = s->data_ir[1] + idx * s->air_len;
+                float *data_ir_l = s->data_ir[0] + idx * s->air_len + ir_len - len;
+                float *data_ir_r = s->data_ir[1] + idx * s->air_len + ir_len - len;
 
                 for (j = 0; j < len; j++) {
                     data_ir_l[j] = ptr[len * 2 - j * 2 - 2] * gain_lin;
@@ -485,6 +485,8 @@ static int convert_coeffs(AVFilterContext *ctx, AVFilterLink *inlink)
                 AVComplexFloat *fft_in_l = s->in_fft[0];
                 AVComplexFloat *fft_in_r = s->in_fft[1];
 
+                memset(fft_in_l, 0, n_fft * sizeof(*fft_in_l));
+                memset(fft_in_r, 0, n_fft * sizeof(*fft_in_r));
                 for (j = 0; j < len; j++) {
                     fft_in_l[j].re = ptr[j * 2    ] * gain_lin;
                     fft_in_r[j].re = ptr[j * 2 + 1] * gain_lin;
@@ -496,7 +498,7 @@ static int convert_coeffs(AVFilterContext *ctx, AVFilterLink *inlink)
         } else {
             int I, N = ctx->inputs[1]->ch_layout.nb_channels;
 
-            for (k = 0; k < N / 2; k++) {
+            for (k = 0; k < FFMIN(N / 2, s->nb_irs); k++) {
                 int idx = av_channel_layout_index_from_channel(&inlink->ch_layout,
                                                               s->mapping[k]);
                 if (idx < 0)
@@ -638,7 +640,7 @@ static int query_formats(const AVFilterContext *ctx,
             return ret;
     } else {
         for (i = 1; i <= s->nb_hrir_inputs; i++) {
-            ret = ff_channel_layouts_ref(stereo_layout, &cfg_in[1]->channel_layouts);
+            ret = ff_channel_layouts_ref(stereo_layout, &cfg_in[i]->channel_layouts);
             if (ret)
                 return ret;
         }

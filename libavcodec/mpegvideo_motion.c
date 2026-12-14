@@ -36,6 +36,12 @@
 #include "qpeldsp.h"
 #include "wmv2dec.h"
 
+static inline int reconstruct_chroma(const MpegEncContext *s)
+{
+    /* Gray encoding still needs the coded chroma for reconstruction. */
+    return !CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY) || s->encoding;
+}
+
 static inline int hpel_motion(MpegEncContext *s,
                               uint8_t *dest, uint8_t *src,
                               int src_x, int src_y,
@@ -49,11 +55,11 @@ static inline int hpel_motion(MpegEncContext *s,
     src_y += motion_y >> 1;
 
     /* WARNING: do no forget half pels */
-    src_x = av_clip(src_x, -16, s->width); // FIXME unneeded for emu?
-    if (src_x != s->width)
+    src_x = av_clip(src_x, -16, s->h_edge_pos); // FIXME unneeded for emu?
+    if (src_x != s->h_edge_pos)
         dxy |= motion_x & 1;
-    src_y = av_clip(src_y, -16, s->height);
-    if (src_y != s->height)
+    src_y = av_clip(src_y, -16, s->v_edge_pos);
+    if (src_y != s->v_edge_pos)
         dxy |= (motion_y & 1) << 1;
     src += src_y * s->linesize + src_x;
 
@@ -168,7 +174,7 @@ void mpeg_motion_internal(MpegEncContext *s,
                                  src_x, src_y,
                                  s->h_edge_pos, s->v_edge_pos);
         ptr_y = s->sc.edge_emu_buffer;
-        if (!CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY)) {
+        if (reconstruct_chroma(s)) {
             uint8_t *ubuf = s->sc.edge_emu_buffer + 18 * s->linesize;
             uint8_t *vbuf = ubuf + 10 * s->uvlinesize;
             if (s->workaround_bugs & FF_BUG_IEDGE)
@@ -205,7 +211,7 @@ void mpeg_motion_internal(MpegEncContext *s,
 
     pix_op[0][dxy](dest_y, ptr_y, linesize, h);
 
-    if (!CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY)) {
+    if (reconstruct_chroma(s)) {
         pix_op[s->chroma_x_shift][uvdxy]
             (dest_cb, ptr_cb, uvlinesize, h >> s->chroma_y_shift);
         pix_op[s->chroma_x_shift][uvdxy]
@@ -393,7 +399,7 @@ static inline void qpel_motion(MpegEncContext *s,
                                  src_x, src_y * (1 << field_based),
                                  s->h_edge_pos, s->v_edge_pos);
         ptr_y = s->sc.edge_emu_buffer;
-        if (!CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY)) {
+        if (reconstruct_chroma(s)) {
             uint8_t *ubuf = s->sc.edge_emu_buffer + 18 * s->linesize;
             uint8_t *vbuf = ubuf + 10 * s->uvlinesize;
             if (s->workaround_bugs & FF_BUG_IEDGE)
@@ -416,6 +422,9 @@ static inline void qpel_motion(MpegEncContext *s,
     if (!field_based)
         qpix_op[0][dxy](dest_y, ptr_y, linesize);
     else {
+        LOCAL_ALIGNED_16(uint8_t, field_src, [32 * 17]);
+        LOCAL_ALIGNED_16(uint8_t, field_dst, [32 * 16]);
+
         if (bottom_field) {
             dest_y  += s->linesize;
             dest_cb += s->uvlinesize;
@@ -427,12 +436,28 @@ static inline void qpel_motion(MpegEncContext *s,
             ptr_cb += s->uvlinesize;
             ptr_cr += s->uvlinesize;
         }
-        // damn interlaced mode
-        // FIXME boundary mirroring is not exactly correct here
-        qpix_op[1][dxy](dest_y, ptr_y, linesize);
-        qpix_op[1][dxy](dest_y + 8, ptr_y + 8, linesize);
+        /* Without horizontal filtering, splitting the block preserves mirroring. */
+        if (!(dxy & 3)) {
+            qpix_op[1][dxy](dest_y, ptr_y, linesize);
+            qpix_op[1][dxy](dest_y + 8, ptr_y + 8, linesize);
+        } else {
+            /* Mirror the rows below the 16x8 field block (14496-2 7.6.2.2);
+             * only vertical filtering reads a ninth source row. */
+            const int src_h = 8 + !!(dxy & 12);
+            for (int i = 0; i < src_h; i++)
+                memcpy(field_src + 32 * i, ptr_y + i * linesize, 17);
+            for (int i = src_h; i < src_h + 8; i++)
+                memcpy(field_src + 32 * i, field_src + 32 * (2 * src_h - 1 - i), 17);
+            /* the avg operations read dest; lines 8-15 are discarded */
+            for (int i = 0; i < 8; i++)
+                memcpy(field_dst + 32 * i, dest_y + i * linesize, 16);
+            memset(field_dst + 32 * 8, 0, 32 * 8);
+            qpix_op[0][dxy](field_dst, field_src, 32);
+            for (int i = 0; i < 8; i++)
+                memcpy(dest_y + i * linesize, field_dst + 32 * i, 16);
+        }
     }
-    if (!CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY)) {
+    if (reconstruct_chroma(s)) {
         pix_op[1][uvdxy](dest_cr, ptr_cr, uvlinesize, h >> 1);
         pix_op[1][uvdxy](dest_cb, ptr_cb, uvlinesize, h >> 1);
     }
@@ -462,11 +487,11 @@ static void chroma_4mv_motion(MpegEncContext *s,
 
     src_x = s->mb_x * 8 + mx;
     src_y = s->mb_y * 8 + my;
-    src_x = av_clip(src_x, -8, (s->width >> 1));
-    if (src_x == (s->width >> 1))
+    src_x = av_clip(src_x, -8, (s->h_edge_pos >> 1));
+    if (src_x == (s->h_edge_pos >> 1))
         dxy &= ~1;
-    src_y = av_clip(src_y, -8, (s->height >> 1));
-    if (src_y == (s->height >> 1))
+    src_y = av_clip(src_y, -8, (s->v_edge_pos >> 1));
+    if (src_y == (s->v_edge_pos >> 1))
         dxy &= ~2;
 
     offset = src_y * s->uvlinesize + src_x;
@@ -588,7 +613,7 @@ static inline void apply_obmc(MpegEncContext *s,
         mx += mv[0][0];
         my += mv[0][1];
     }
-    if (!CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY))
+    if (reconstruct_chroma(s))
         chroma_4mv_motion(s, dest_cb, dest_cr,
                           ref_picture, pix_op[1],
                           mx, my);
@@ -622,11 +647,11 @@ static inline void apply_8x8(MpegEncContext *s,
             src_y = mb_y * 16 + (motion_y >> 2) + (i >> 1) * 8;
 
             /* WARNING: do no forget half pels */
-            src_x = av_clip(src_x, -16, s->width);
-            if (src_x == s->width)
+            src_x = av_clip(src_x, -16, s->h_edge_pos);
+            if (src_x == s->h_edge_pos)
                 dxy &= ~3;
-            src_y = av_clip(src_y, -16, s->height);
-            if (src_y == s->height)
+            src_y = av_clip(src_y, -16, s->v_edge_pos);
+            if (src_y == s->v_edge_pos)
                 dxy &= ~12;
 
             ptr = ref_picture[0] + (src_y * s->linesize) + (src_x);
@@ -662,7 +687,7 @@ static inline void apply_8x8(MpegEncContext *s,
         }
     }
 
-    if (!CONFIG_GRAY || !(s->avctx->flags & AV_CODEC_FLAG_GRAY))
+    if (reconstruct_chroma(s))
         chroma_4mv_motion(s, dest_cb, dest_cr,
                           ref_picture, pix_op[1], mx, my);
 }
