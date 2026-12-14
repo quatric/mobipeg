@@ -92,6 +92,11 @@ The `.mods` files the Mobiclip Windows tools wrote for PCs and phones (for examp
 prefix, `[u16 size][u16 audio blocks]`, with the same MobiClip video and FastAudio inside.
 They are read as well, video and audio. Playback only: there is no encoder for that variant.
 
+Not handled: the early `MODSN1` movies (the first DS `MO` player). The mobiclip-rs crate documents
+their video as the `N2`/`N3` codec with other inter block-type codes and a narrower clamp range, and
+says decoding them as `N3` is wrong; no `N1` file was available here, so it could not be checked
+and no guess was made. A sample would settle it.
+
 The DSP-ADPCM encoder derives its predictor coefficients over the whole
 stream, the same autocorrelation and Levinson refinement Nintendo's own
 DSPADPCM tool uses, so these land around 80 dB SDR. AST's ADPCM is AFC, a
