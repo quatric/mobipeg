@@ -32,7 +32,7 @@
 
 typedef struct MOC3DemuxContext {
     const AVClass *class;       /* MUST be first: demuxer has a priv_class */
-    int        is_vid2;         /* vid2 uses MOC5-style chunks, fla2 is raw bitstream */
+    int        is_vid2;         /* vid2: records of mocvid3 pictures */
     int        is_vid3;         /* vid3: the records of the Symbian ringtone clips */
     int        is_vxs1;         /* vxs1: the VX (GBA Video) frames of the Symbian players */
     int        is_wxs1;         /* wxs1: the clips of the Symbian, Windows Mobile and Palm OS players */
@@ -44,16 +44,13 @@ typedef struct MOC3DemuxContext {
     int64_t   *key_audio;       /* the audio sample each indexed key frame starts at */
     int        nb_key_audio;
     int64_t    data_start;      /* offset where video data begins */
+    int64_t    data_end;        /* vid2: where the chunks stop */
     int        current_frame;
     int        frame_count;
     int64_t    audio_pts;
     int        has_audio;
     int        audio_stream_index;
-    /* For vid2: chunk parsing state */
     int64_t    next_chunk_pos;
-    int        audio_size;
-    int        audio_padding;
-    int        handle_audio_packet;
     AVStream  *ast;
     /* For fla2: frame offsets */
     int64_t   *frame_offsets;
@@ -525,6 +522,122 @@ static int moc3_read_vid3_packet(AVFormatContext *s, AVPacket *pkt)
 }
 
 /*
+ * vid2 clips (MOC3 files with the tag "vid2") hold the same codec as vid3, mocvid3, in
+ * another layout.  The header region ends with LE32 words:
+ *
+ *   0   width         (at most 240, a multiple of 8)
+ *   4   height        (a multiple of 8)
+ *   8   a word of unknown meaning (545 in the file seen; the clip has 372 pictures)
+ *   12  the file size minus 280, where a signature-looking trailer starts
+ *   16  a word of unknown meaning (9960)
+ *   20  a word of unknown meaning (1536); there is sound if it is not 0
+ *
+ * followed by one record per picture, the first one starting with word 6:
+ *
+ *   0   size        LE32, of the record less 12
+ *   4   minus the offset of this record from the first one, LE32 (0 in the first)
+ *   8   LE32, the size of the record plus 12 in most of them (not used)
+ *   12  size of the picture, LE32
+ *   16  the picture: a mocvid3 picture (the two LE32 sizes, then the streams)
+ *   ..  sound: a LE32 length (80 or 120, alternately) and that many bytes, 2 or 3 blocks
+ *       of mus1 at 16000 Hz, which make the 25 pictures a second
+ *
+ * Every record ends with the sound, and the next one follows directly.  The records stop
+ * before the trailer.
+ */
+static int moc3_read_vid2_header(AVFormatContext *s, AVStream *vst, uint32_t hdr_size)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    uint32_t w, h, end, audio;
+
+    if (avio_seek(pb, hdr_size, SEEK_SET) < 0)
+        return AVERROR_INVALIDDATA;
+    w = avio_rl32(pb);
+    h = avio_rl32(pb);
+    avio_skip(pb, 4);
+    end = avio_rl32(pb);
+    avio_skip(pb, 4);
+    audio = avio_rl32(pb);
+    if (avio_feof(pb) || !w || w > 240 || (w & 7) || !h || h > 2048 || (h & 7)) {
+        av_log(s, AV_LOG_ERROR, "invalid vid2 header (%ux%u)\n", w, h);
+        return AVERROR_INVALIDDATA;
+    }
+
+    m->data_start     = hdr_size + 24;
+    m->next_chunk_pos = m->data_start;
+    m->data_end       = (int64_t)end + 280;
+    vst->codecpar->codec_id = AV_CODEC_ID_MOCVID3;
+    vst->codecpar->width    = w;
+    vst->codecpar->height   = h;
+    avpriv_set_pts_info(vst, 64, 1, 25);
+    if (h > w) {
+        /* a landscape film turned a quarter turn anticlockwise, as in the wxs1 clips for the
+         * portrait screens: the pixels are what the player makes, so say how to turn them back */
+        AVPacketSideData *sd = av_packet_side_data_new(&vst->codecpar->coded_side_data,
+                                                       &vst->codecpar->nb_coded_side_data,
+                                                       AV_PKT_DATA_DISPLAYMATRIX,
+                                                       9 * sizeof(int32_t), 0);
+        if (!sd)
+            return AVERROR(ENOMEM);
+        av_display_rotation_set((int32_t *)sd->data, -90);
+    }
+    if (audio) {
+        AVStream *ast = avformat_new_stream(s, NULL);
+
+        if (!ast)
+            return AVERROR(ENOMEM);
+        m->mus_channels = 1;
+        ast->codecpar->codec_type  = AVMEDIA_TYPE_AUDIO;
+        ast->codecpar->codec_id    = AV_CODEC_ID_MOCMUS1;
+        ast->codecpar->sample_rate = 16000;
+        av_channel_layout_default(&ast->codecpar->ch_layout, 1);
+        avpriv_set_pts_info(ast, 64, 1, 16000);
+        ast->start_time = 0;
+    }
+    return 0;
+}
+
+static int moc3_read_vid2_packet(AVFormatContext *s, AVPacket *pkt)
+{
+    MOC3DemuxContext *m = s->priv_data;
+    AVIOContext *pb = s->pb;
+    int64_t pos = m->next_chunk_pos;
+    uint32_t size, cs;
+    int ret;
+
+    if (m->audio_pending && (ret = moc3_read_audio_packet(s, pkt)) != 0)
+        return ret;
+    if (pos + 16 > m->data_end || avio_seek(pb, pos, SEEK_SET) < 0)
+        return AVERROR_EOF;
+    size = avio_rl32(pb);
+    avio_skip(pb, 8);
+    cs   = avio_rl32(pb);
+    if (avio_feof(pb) || size < 16 || size > m->data_end - pos - 12)
+        return AVERROR_EOF;             /* the trailer */
+    if (cs < 8 || cs > size - 4)
+        return AVERROR_INVALIDDATA;
+
+    ret = av_get_packet(pb, pkt, cs);
+    if (ret < 0)
+        return ret;
+    pkt->stream_index = 0;
+    pkt->pts = pkt->dts = m->current_frame;
+    pkt->duration = 1;
+    if (!m->current_frame)
+        pkt->flags |= AV_PKT_FLAG_KEY;
+    pkt->pos = pos;
+    m->current_frame++;
+    m->next_chunk_pos = pos + 12 + (int64_t)size;
+    if (m->mus_channels) {
+        m->audio_pending = 1;
+        m->audio_pos     = pos + 16 + cs;
+        m->audio_end     = m->next_chunk_pos;
+    }
+    return ret;
+}
+
+/*
  * wxs1 clips hold the MobiClip video of the Symbian, Windows Mobile and Palm OS
  * players.  The header region ends like the vid3 one, with nine LE32 words:
  *
@@ -786,12 +899,13 @@ static int moc3_read_header(AVFormatContext *s)
     m->has_audio = 0;
     m->audio_stream_index = -1;
     m->next_chunk_pos = 0;
-    m->handle_audio_packet = 0;
     m->frame_offsets = NULL;
     m->nb_frames = 0;
 
     if (tag == MKTAG('v', 'i', 'd', '3'))
         return moc3_read_vid3_header(s, vst, hdr_size);
+    if (m->is_vid2)
+        return moc3_read_vid2_header(s, vst, hdr_size);
     if (tag == MKTAG('w', 'x', 's', '1') || tag == MKTAG('v', 'x', 's', '1'))
         return moc3_read_wxs1_header(s, vst, hdr_size, tag == MKTAG('v', 'x', 's', '1'));
 
@@ -875,15 +989,10 @@ static int moc3_read_header(AVFormatContext *s)
         return 0;
     }
 
-    if (m->is_vid2) {
-        /* vid2 uses MOC5-style chunk headers: chunk_size, video_size, then video+audio */
-        m->next_chunk_pos = video_data_start;
-    } else {
-        /* fla2: raw bitstream, parse frame boundaries */
-        ret = moc3_parse_fla2_frames(s);
-        if (ret < 0)
-            return ret;
-    }
+    /* fla2: raw bitstream, parse frame boundaries */
+    ret = moc3_parse_fla2_frames(s);
+    if (ret < 0)
+        return ret;
 
     return 0;
 }
@@ -899,62 +1008,10 @@ static int moc3_read_packet(AVFormatContext *s, AVPacket *pkt)
     if (m->is_wxs1 || m->is_vxs1)
         return moc3_read_wxs1_packet(s, pkt);
 
-    if (m->is_vid2) {
-        /* vid2: MOC5-style chunks with chunk_size/video_size */
-        if (m->handle_audio_packet) {
-            /* TODO: handle audio packet */
-            return AVERROR_PATCHWELCOME;
-        }
+    if (m->is_vid2)
+        return moc3_read_vid2_packet(s, pkt);
 
-        if (avio_feof(pb))
-            return AVERROR_EOF;
-
-        /* Read chunk header */
-        int64_t chunk_pos = avio_tell(pb);
-        uint32_t chunk_size = avio_rl32(pb);
-        uint32_t video_size = avio_rl32(pb);
-
-        if (chunk_size < 8 || video_size > chunk_size - 4)
-            return AVERROR_EOF;
-
-        /* Calculate next chunk position (4-byte aligned) */
-        int64_t raw_end = chunk_pos + chunk_size;
-        int pad = (int)(4 - (raw_end % 4));
-        int64_t next_chunk_pos = raw_end + pad;
-        m->next_chunk_pos = next_chunk_pos;
-
-        int32_t audio_size = chunk_size - video_size - 8;
-        if (audio_size < 0)
-            audio_size = 0;
-
-        m->audio_size = audio_size;
-        m->audio_padding = pad;
-
-        /* Read video data */
-        ret = av_get_packet(pb, pkt, video_size);
-        if (ret < 0)
-            return ret;
-
-        pkt->stream_index = 0;
-        pkt->pts = m->current_frame;
-        pkt->dts = m->current_frame;
-        pkt->duration = 1;
-
-        /* Keyframe detection: bit 7 of byte 1 (after bswap16 decode) */
-        if (pkt->size >= 2 && (pkt->data[1] & 0x80))
-            pkt->flags |= AV_PKT_FLAG_KEY;
-
-        m->current_frame++;
-
-        if (m->audio_size > 0) {
-            m->handle_audio_packet = 1;
-            /* TODO: create audio stream if needed */
-        } else {
-            avio_seek(pb, m->next_chunk_pos, SEEK_SET);
-        }
-
-        return ret;
-    } else if (m->is_fla) {
+    if (m->is_fla) {
         if (m->current_frame >= m->nb_frames)
             return AVERROR_EOF;
         if (m->fla_swf) {               /* fla_data / fla_raw: the file itself */
@@ -1062,7 +1119,7 @@ static int moc3_read_seek(AVFormatContext *s, int stream_index, int64_t timestam
         }
         return 0;
     }
-    if (m->is_vid3) {
+    if (m->is_vid3 || m->is_vid2) {
         /* the records are not indexed: only a rewind is possible */
         if (timestamp > 0)
             return AVERROR(ENOSYS);
@@ -1072,10 +1129,7 @@ static int moc3_read_seek(AVFormatContext *s, int stream_index, int64_t timestam
         m->audio_pts      = 0;
         return 0;
     }
-    if (m->is_vid2) {
-        /* vid2 seek not yet implemented */
-        return AVERROR(ENOSYS);
-    } else if (m->is_fla) {
+    if (m->is_fla) {
         /* the decoder replays the movie up to the frame a packet names */
         m->current_frame = av_clip64(timestamp, 0, FFMAX(m->nb_frames - 1, 0));
         return 0;

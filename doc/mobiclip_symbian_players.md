@@ -247,10 +247,43 @@ filters it moves between) runs from block to block as in the player. `Mus2` woul
 them for stereo with the blocks alternating, as `Mus1` is; no clip has it, so that is the
 player's code read and not seen.
 
+## The `vid2` format (decoded)
+
+`vid2` is read by the `moc3` demuxer and decoded by `mocvid3`: it is the same picture codec as
+`vid3`, in another record layout. The only sample in the archive is `MexicoSmall.mo` (three
+byte-identical copies, `m/MoFiles/`, `downloads/clip_15/` and the `mobicrap` folder): 168x208,
+372 pictures, 14.88 s, with `mus1` sound at 16000 Hz.
+
+After the 240 byte header region come LE32 words: width, height, a word that is 545 (not the
+number of pictures), the file size less 280 (where the 280 byte signature-looking trailer
+starts), 9960 and 1536 (unknown; the sound is present when the second is not 0). The records
+begin at offset 0xf0 + 24, each one with a 16 byte head:
+
+| offset | field |
+| --- | --- |
+| 0 | size of the record less 12 |
+| 4 | minus the offset of the record from the first, LE32 (0 in the first) |
+| 8 | the size of the record (the first word plus 12) in most of them; not used |
+| 12 | size of the picture |
+| 16 | the picture, a `mocvid3` picture |
+| .. | the sound: a LE32 length, 120 and 80 alternately (3 and 2 blocks of `mus1`), and the blocks |
+
+and the next record follows directly. That makes 25 pictures a second, 640 samples at 16000 Hz
+each. The records stop at the offset of word 3, where the trailer starts.
+
+How it was found: a first reading of the file as chunks (size, picture size, picture, sound)
+walked 211 chunks and was wrong in a way that was easy to miss: the pictures decoded, but from
+the sixth on they were corrupt, because the "sound" of some chunks was followed by several
+kilobytes that were more records. The last eight bytes of every record are the first two words
+of the next, which is what gave the layout away. The pictures of the right reading are clean
+(checked by eye; there is no player to compare with in the archive), and `mocvid3` itself was
+checked against the ARM code on `vid3`. The picture is a landscape film turned a quarter turn,
+as in the `wxs1` clips for portrait screens, so it carries the same rotation.
+
 ## What is left
 
-* `vid2` is the same decoder class as `vid3` with a different header; the one `MOC2` sample
-  in the corpus has not been checked against it. `fvhd` has no sample.
+* `fvhd` and `MOA3` have no sample in the archive (see "The `vid2` format" for what the one
+  `vid2` file is), so nothing can be checked against them.
 * `.mopk` files are zip archives: `Folder.mopk` holds `Other.mo`, a header-only MOC5 clip (an RSA
   `pc` signature, a `TH` record, `cc` captions and `HE`, with no frames) that names a folder in
   the player, `WinMobilePlayer.mopk` holds the Windows Mobile player as two `.cab` files, and
