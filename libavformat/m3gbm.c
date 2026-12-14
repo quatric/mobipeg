@@ -80,7 +80,7 @@ static int is_gbs(const uint8_t *d, int64_t len)
 
 static int has_ext(const char *name, const char *ext)
 {
-    size_t n = strnlen(name, 24), e = strlen(ext);
+    size_t n = av_strnlen(name, 24), e = strlen(ext);
 
     return n > e && !av_strncasecmp(name + n - e, ext, e) && name[n - e - 1] == '.';
 }
