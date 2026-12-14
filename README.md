@@ -28,29 +28,29 @@ your computer.
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
 | FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | ✅ (`encode.py fvds`; muxer `-f fvfh`) | ✅ |
 | GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | - | ✅ (native, bit-exact; no Unicorn needed) |
+| GBA GbaVideo carts | `.gba` | Game Boy Advance (ROMs of soaresden/GbaVideo) | - | ✅ (video and audio, `-video N`; see `doc/gbav.md`) |
 | GBA Mobiclip v1 | `.gba` | Game Boy Advance (ActImagine, in retail games) | - | ✅ (found anywhere in a ROM; golden-tested against the retail ARM code, see `doc/gba_mobiclip_v1.md`) |
+| GBA vid2gba | `.gba` | Game Boy Advance (ROMs written by [vid2gba](https://github.com/BrandonKowalski/vid2gba)) | - | ✅ (video and audio, `-video N` picks one of several; see `doc/vid2gba.md`) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | ✅ (`encode.py caimans22`: replaces the movie of the sample cartridge you supply) | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
 | GBA Video (VX++) | `.gba` | Game Boy Advance (ActImagine) | ✅ (`encode.py gba_vx`: replaces one movie of a retail cartridge you supply) | ✅ |
-| GBA vid2gba | `.gba` | Game Boy Advance (ROMs written by [vid2gba](https://github.com/BrandonKowalski/vid2gba)) | - | ✅ (video and audio, `-video N` picks one of several; see `doc/vid2gba.md`) |
-| M3 Movie Player | `.gbm` `.gbs` `.gba` | M3 Movie Converter 1.x files and ReXtal-style ROMs | - | ✅ (video and audio; see `doc/m3gbm.md`, which also covers the licence of its tables) |
-| GBA GbaVideo carts | `.gba` | Game Boy Advance (ROMs of soaresden/GbaVideo) | - | ✅ (video and audio, `-video N`; see `doc/gbav.md`) |
 | GBA VMKFS carts | `.gba` | Game Boy Advance (ROMs of gba-video-maker and GBAVideoGenerator) | - | ✅ (video and audio, `-entry N`; see `doc/gbavmk.md`) |
-| iQue AV Centre | `.gba` | Game Boy Advance (iQue AV Centre ROM) | - | ✅ (name the format: `-f iqueav`; see `doc/iqueav.md`) |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
+| iQue AV Centre | `.gba` | Game Boy Advance (iQue AV Centre ROM) | - | ✅ (name the format: `-f iqueav`; see `doc/iqueav.md`) |
+| M3 Movie Player | `.gbm` `.gbs` `.gba` | M3 Movie Converter 1.x files and ReXtal-style ROMs | - | ✅ (video and audio; see `doc/m3gbm.md`, which also covers the licence of its tables) |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
 | MO | `.mo` | Nintendo Wii (MOC5 is also used for the instruction movies of Brother embroidery/sewing machines, found in their `.upf` firmware updates) | ✅ | ✅ |
-| MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MOC1 | `.mo` | Early Mobiclip phone clips | - | - (encrypted and licensed; recognised and refused with a reason, see `doc/mobiclip_moc1.md`) |
-| MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (with the `mus1` audio at 16000 Hz) | `mocvid3`, `mocmus1` | - |
-| MOC3 `wxs1` | `.mo` | MobiClip clips of the Symbian, Windows Mobile and Palm OS players (with the `mus1` and `mus2` audio) | `mocwxs1`, `mocmus1`, `mocmus2` | - |
-| MOC3 `vxs1` | `.mo` | Symbian phone clips (with the `mus1` audio) | `mocvxs1`, `mocmus1` | - |
-| MOHD (`VX2`) | `.avi` | MobiClip HD, the PC DirectShow codec (AVI fourcc `MOHD`; the licensed, enciphered variant is refused, see `doc/mobiclip_mohd.md`) | `mocvx2` | - |
+| MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MOC3 `fvhd`, MOA3 | `.mo` | Symbian phone clips and music | - | - (recognised and refused with a reason, see `doc/mobiclip_symbian_players.md`) |
+| MOC3 `vxs1` | `.mo` | Symbian phone clips (with the `mus1` audio) | `mocvxs1`, `mocmus1` | - |
+| MOC3 `wxs1` | `.mo` | MobiClip clips of the Symbian, Windows Mobile and Palm OS players (with the `mus1` and `mus2` audio) | `mocwxs1`, `mocmus1`, `mocmus2` | - |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
+| MOHD (`VX2`) | `.avi` | MobiClip HD, the PC DirectShow codec (AVI fourcc `MOHD`; the licensed, enciphered variant is refused, see `doc/mobiclip_mohd.md`) | `mocvx2` | - |
+| MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (with the `mus1` audio at 16000 Hz) | `mocvid3`, `mocmus1` | - |
 | Nintendo 3DS Camera (2D / 3D) | `.avi` | Nintendo 3DS | ✅ | ✅ |
 | Nintendo Channel | `.3gp` | Wii | ✅ | ✅ |
 | RVID | `.rvid` | RocketVideo (DS) | ✅ | ✅ |
@@ -88,10 +88,10 @@ The audio codecs each Mobiclip container carries:
 | Audio Codec | MOFLEX (3DS) | MODS (DS) | MO (Wii) |
 |-------------|:------------:|:---------:|:--------:|
 | ADPCM | ✅ | ✅ | ✅ |
+| Codebook (SX) | ➖ | ✅ | ➖ |
 | FastAudio | ✅ | ✅ | ✅ |
 | PCM | ✅ | ✅ | ✅ |
 | Vorbis | ➖ | ➖ | ✅ |
-| Codebook (SX) | ➖ | ✅ | ➖ |
 
 A multi-language `.mods` (the international DSi + Internet video carries five stereo
 languages as one ten-channel FastAudio stream) is exposed as one stereo audio stream per
