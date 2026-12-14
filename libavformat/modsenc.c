@@ -389,7 +389,7 @@ static int mods_flush_pending(AVFormatContext *s, int final)
          * aligned across keyframes; without it the DS reads audio data as
          * headers from the 2nd keyframe on (crust) and reads ch1's header out
          * of ch0's data from the very start (constant R-vs-L imbalance). */
-        int hdr = (nblocks > 0 && m->pend_keyframe) ? (4 + 4 * m->channels) : 0;
+        int hdr = (nblocks > 0 && m->pend_keyframe) ? 12 : 0;
         asize = hdr + nblocks * (2 * blkbytes);
 
         if (asize > m->abuf_cap) {
@@ -403,9 +403,12 @@ static int mods_flush_pending(AVFormatContext *s, int final)
             int nc = m->ds_scap ? m->ds_scap * 2 : 8192;
             while (nc < chbytes) nc *= 2;
             uint8_t *s0 = av_realloc(m->ds_s0, nc);
+            if (!s0) return AVERROR(ENOMEM);
+            m->ds_s0 = s0;
             uint8_t *s1 = av_realloc(m->ds_s1, nc);
-            if (!s0 || !s1) { av_free(s0); av_free(s1); return AVERROR(ENOMEM); }
-            m->ds_s0 = s0; m->ds_s1 = s1; m->ds_scap = nc;
+            if (!s1) return AVERROR(ENOMEM);
+            m->ds_s1 = s1;
+            m->ds_scap = nc;
         }
         if (nblocks > 0) {
             int valid = FFMIN(ds_samp, m->pcm_nsamp);

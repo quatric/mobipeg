@@ -130,7 +130,7 @@ static int load_segment(AVCodecContext *avctx, GBAVXContext *s)
     s->valid_bits = AV_RL32(buf + 8);
     s->nb_frames  = AV_RL32(buf + 12);
     payload_size  = s->packet->size - GBA_VX_PACKET_HEADER_SIZE;
-    if (leading_bits >= 16 || s->valid_bits <= leading_bits ||
+    if (leading_bits < 0 || leading_bits >= 16 || s->valid_bits <= leading_bits ||
         s->valid_bits > (int64_t)payload_size * 8 ||
         s->nb_frames <= 0 || s->nb_frames > (1 << 20))
         goto invalid;

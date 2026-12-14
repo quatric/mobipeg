@@ -27,9 +27,11 @@ os.environ.update(FFMPEG="/mobipeg/ffmpeg", FFPROBE="/mobipeg/ffprobe",
 os.cpu_count = lambda: 1
 
 
-def _tool(argv, data, cap_out, cap_err, cwd=None):
+def _tool(argv, data, cap_out, cap_err, cwd=None, env=None):
+    src_env = os.environ if env is None else env
+    mobi_env = {k: str(v) for k, v in src_env.items() if k.startswith("MOBI_")}
     r = js.runTool(to_js(argv), to_js(data) if data is not None else None, cap_out, cap_err,
-                   os.path.abspath(cwd or os.getcwd()))
+                   os.path.abspath(cwd or os.getcwd()), json.dumps(mobi_env))
     out = r.stdout.to_bytes() if cap_out else None  # JS null is JsNull, not None
     err = r.stderr.to_bytes() if cap_err else None
     return int(r.code), out, err
@@ -55,12 +57,13 @@ def _deliver(dest, data):
 
 class Popen:
     def __init__(self, args, stdin=None, stdout=None, stderr=None, text=None,
-                 universal_newlines=None, encoding=None, errors=None, shell=False, cwd=None, **_):
+                 universal_newlines=None, encoding=None, errors=None, shell=False, cwd=None, env=None, **_):
         self.args = args
         self.argv = [os.fspath(a) for a in (shlex.split(args) if isinstance(args, str) else args)]
         self.text = bool(text or universal_newlines or encoding)
         self._spec = (stdout, stderr)
         self.cwd = cwd
+        self.env = env
         self.returncode, self.pid = None, 1
         self.stdout = self.stderr = None
         self.stdin = io.BytesIO() if stdin == PIPE else None
@@ -69,7 +72,7 @@ class Popen:
 
     def _run(self, data):
         out_to, err_to = self._spec
-        code, out, err = _tool(self.argv, data, out_to is not None, err_to is not None, self.cwd)
+        code, out, err = _tool(self.argv, data, out_to is not None, err_to is not None, self.cwd, self.env)
         if err_to == STDOUT:
             out, err = (out or b"") + (err or b""), None
         _deliver(out_to, out)
@@ -206,9 +209,13 @@ def gui_tables():
     return found
 
 
+_ENCODE_ENV_KEYS = ("QUANT", "QP", "MOBI_QYX", "MOBI_SUBME", "MOBI_SKIP", "MOBI_INTRA_ONLY")
+
+
 def encode_main(argv_json):
     argv = json.loads(argv_json)
     print("$ encode.py " + " ".join(shlex.quote(a) for a in argv), flush=True)
+    saved_env = {k: os.environ.get(k) for k in _ENCODE_ENV_KEYS}
     sys.argv = ["/mobipeg/encode.py"] + argv
     sys.modules.pop("encode", None)
     try:
@@ -219,6 +226,12 @@ def encode_main(argv_json):
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
         if isinstance(e.code, str):
             print(e.code, file=sys.stderr)
+    finally:
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     sys.stdout.flush()
     sys.stderr.flush()
     return code

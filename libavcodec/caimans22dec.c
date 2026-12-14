@@ -56,9 +56,10 @@ static uint16_t make_pixel(const uint8_t *table, int idx, int d1, int d2)
     int dr = 2 * d2;
     int dg = -d2 - ((d1 + 1) >> 1);
     int db = 2 * d1;
-    return table[128 + idx + dr] |
-           table[128 + idx + dg] << 5 |
-           table[128 + idx + db] << 10;
+    int r = av_clip(128 + idx + dr, 0, 511);
+    int g = av_clip(128 + idx + dg, 0, 511);
+    int b = av_clip(128 + idx + db, 0, 511);
+    return table[r] | table[g] << 5 | table[b] << 10;
 }
 
 static int build_cell(Caimans22VideoContext *s, uint8_t *cell,
@@ -223,7 +224,7 @@ static int video_decode(AVCodecContext *avctx, AVFrame *frame,
         return AVERROR_INVALIDDATA;
     coded_height = AV_RL16(buf + 18);
     end = pos + AV_RL16(buf + 12) - 12;
-    if (coded_height > HEIGHT || end > size)
+    if (coded_height > HEIGHT - DISPLAY_Y || end > size)
         return AVERROR_INVALIDDATA;
     if (avpkt->flags & AV_PKT_FLAG_KEY) {
         memset(s->simple, 0, sizeof(s->simple));

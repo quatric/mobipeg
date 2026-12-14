@@ -119,7 +119,7 @@ function onFormat() {
   const f = fmt();
   const audio = tables.audio_options[f] || ["none"];
   $("#enc-audio").replaceChildren(...audio.map((a) => new Option(a, a)));
-  const stereo = has(tables.STEREO_FORMATS, f) || f.endsWith("3d");
+  const stereo = has(tables.STEREO_FORMATS, f) || (f.endsWith("3d") && f !== "flipnote3d");
   for (const el of $$(".stereo")) el.hidden = !stereo;
   for (const el of $$(".video-only")) el.hidden = has(tables.AUDIO_ONLY_FORMATS, f);
   for (const el of $$(".mobi")) el.hidden = !has(tables.MOBI_SIZE_FORMATS, f);
@@ -153,11 +153,21 @@ function shellSplit(s) {
 const quote = (a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`);
 
 // Build encode.py's argv; `local` gives the version to paste into a terminal.
-function encodeArgv(local) {
-  const p = (f) => (local ? f.name : `/work/in/${f.name}`);
-  const a = [fmt(), $("#enc-audio").value, p($("#enc-in").files[0] || { name: "input.mp4" })];
+function dedupeFiles(files) {
+  const seen = new Set();
+  return files.map((file, i) => {
+    let name = file.name;
+    if (seen.has(name)) name = `${i}_${name}`;
+    seen.add(name);
+    return { file, name };
+  });
+}
+function encodeArgv(local, names = null) {
+  const f1 = $("#enc-in").files[0] || { name: "input.mp4" };
   const in2 = $("#enc-in2").files[0];
-  if (in2 && !$(".stereo").hidden) a.push(p(in2));
+  const p = (f, idx) => (local ? f.name : `/work/in/${names ? names[idx] : f.name}`);
+  const a = [fmt(), $("#enc-audio").value, p(f1, 0)];
+  if (in2 && !$(".stereo").hidden) a.push(p(in2, 1));
   const opt = (flag, v, skip = "") => { v = String(v).trim(); if (v && v !== skip) a.push(flag, v); };
   if (!has(tables.AUDIO_ONLY_FORMATS, fmt())) {
     opt("--scale", $("#enc-scale").value);
@@ -185,8 +195,9 @@ function decodeArgv(local) {
   if ($("#dec-ffargs").value.trim()) a.push("--ffmpeg-args", $("#dec-ffargs").value.trim());
   return a;
 }
-function ciaArgv(local) {
-  const p = (f) => (local ? f.name : `/work/in/${f.name}`);
+function ciaArgv(local, names = null) {
+  let idx = 0;
+  const p = (f) => (local ? f.name : `/work/in/${names ? names[idx++] : f.name}`);
   const f = $("#cia-in").files[0] || { name: "movie.moflex" };
   const a = ["cia", p(f)];
   const opt = (flag, v) => { v = v.trim(); if (v) a.push(flag, v); };
@@ -211,7 +222,10 @@ $("#dec-copy").onclick = () => tables && copy(decodeArgv(true));
 $("#cia-copy").onclick = () => tables && copy(ciaArgv(true));
 
 // ── running ────────────────────────────────────────────────────────────────
+let runSeq = 0;
 async function run(argv, files, label) {
+  const seq = ++runSeq;
+  const targetWorker = worker;
   busy = true;
   refreshButtons();
   lastRun = label;
@@ -219,17 +233,25 @@ async function run(argv, files, label) {
   for (const u of blobUrls) URL.revokeObjectURL(u);
   blobUrls = [];
   $("#results").hidden = true;
-  const payload = await Promise.all(files.map(async (f) => ({ name: f.name, buffer: await f.arrayBuffer() })));
-  worker.postMessage({ type: "run", argv, files: payload }, payload.map((f) => f.buffer));
+  const payload = await Promise.all(files.map(async (entry) => {
+    const file = entry.file || entry;
+    return { name: entry.name || file.name, buffer: await file.arrayBuffer() };
+  }));
+  if (!busy || seq !== runSeq || worker !== targetWorker) return;
+  targetWorker.postMessage({ type: "run", argv, files: payload }, payload.map((f) => f.buffer));
 }
 $("#enc-run").onclick = () => {
   const files = [$("#enc-in").files[0]];
   const in2 = $("#enc-in2").files[0];
   if (in2 && !$(".stereo").hidden) files.push(in2);
-  run(encodeArgv(false), files, "Encoding");
+  const staged = dedupeFiles(files);
+  run(encodeArgv(false, staged.map((s) => s.name)), staged, "Encoding");
 };
 $("#dec-run").onclick = () => run(decodeArgv(false), [$("#dec-in").files[0]], "Decoding");
-$("#cia-run").onclick = () => run(ciaArgv(false), ciaFiles(), "Packaging");
+$("#cia-run").onclick = () => {
+  const staged = dedupeFiles(ciaFiles());
+  run(ciaArgv(false, staged.map((s) => s.name)), staged, "Packaging");
+};
 $("#ins-run").onclick = () => run(["inspect", `/work/in/${$("#ins-in").files[0].name}`], [$("#ins-in").files[0]], "Inspecting");
 document.addEventListener("click", (e) => {
   if (e.target.matches("[data-help]")) { e.preventDefault(); if (!busy && tables) run(["--help"], [], "Help"); }
@@ -407,6 +429,7 @@ function start() {
   tool.onmessage = onMessage;
 }
 $("#stop").onclick = () => {
+  runSeq++;
   busy = false;
   playRun = false;
   tables = null;
