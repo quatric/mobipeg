@@ -28,6 +28,7 @@ your computer.
 | Flipnote Studio 3D | `.kwz` | Nintendo 3DS | ✅ (signed when given the key) | ✅ |
 | FVDS (First Hunt) | `.fv` | Nintendo DS (Metroid Prime Hunters: First Hunt demo) | ✅ (`encode.py fvds`; muxer `-f fvfh`) | ✅ |
 | GBA FVMV | `.gba` | Game Boy Advance (Pokémon) | - | ✅ (native, bit-exact; no Unicorn needed) |
+| GBA Mobiclip v1 | `.gba` | Game Boy Advance (ActImagine, in retail games) | - | ✅ (found anywhere in a ROM; golden-tested against the retail ARM code, see `doc/gba_mobiclip_v1.md`) |
 | GBA Video (ADS / Hydrogen) | `.mmstr` / `.gba` | Game Boy Advance (Majesco) | ✅ (`.mmstr` resources, video only) | ✅ |
 | GBA Video (Caimans 2.2) | `.gba` | Game Boy Advance | ✅ (`encode.py caimans22`: replaces the movie of the sample cartridge you supply) | ✅ |
 | GBA Video (CaimansPro) | `.gba` | Game Boy Advance | - | ✅ |
@@ -257,7 +258,7 @@ rest of the ROM and the refusal of other cartridges. Unlike the other GBA encode
 been run on a player: `tools/gba_video/mgba_vram_match.py` plays the patched cartridge in mGBA and
 finds each VRAM picture it dumps among the decoder's frames (they matched exactly, through key and
 delta pictures and the held tail).
-Decode-only inputs (the FVMV and CaimansPro GBA Video cartridge families, the VX++ read-back above,
+Decode-only inputs (the FVMV, GBA Mobiclip v1 and CaimansPro GBA Video cartridge families, the VX++ read-back above,
 MOC2 / MOC3 and HPS, SADL and mus1 audio) can be transcoded
 into any of the encodable formats above, or previewed with
 `encode.py decode <file>`. Series-3 TiVo

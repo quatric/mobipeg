@@ -2119,6 +2119,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
+        .id        = AV_CODEC_ID_GBAMOBI,
+        .type      = AVMEDIA_TYPE_VIDEO,
+        .name      = "gbamobi",
+        .long_name = NULL_IF_CONFIG_SMALL("ActImagine Mobiclip GBA v1 Video"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
         .id        = AV_CODEC_ID_AGV,
         .type      = AVMEDIA_TYPE_VIDEO,
         .name      = "agv",
@@ -3782,6 +3789,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .type      = AVMEDIA_TYPE_AUDIO,
         .name      = "caimans22_audio",
         .long_name = NULL_IF_CONFIG_SMALL("Caimans GBA modified IMA ADPCM"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
+        .id        = AV_CODEC_ID_GBAMOBI_AUDIO,
+        .type      = AVMEDIA_TYPE_AUDIO,
+        .name      = "gbamobi_audio",
+        .long_name = NULL_IF_CONFIG_SMALL("ActImagine Mobiclip GBA v1 audio"),
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
