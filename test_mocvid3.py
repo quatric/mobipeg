@@ -250,7 +250,7 @@ def make_file(w, h, packets, rate=25 * 256, audio=b"\xa5" * 76):
     body = struct.pack("<8I", w, h, rate, 0, 0, 120, 96, 1)
     recs = b""
     for i, pkt in enumerate(packets):
-        rest = struct.pack("<I", len(pkt) - 8) + pkt + audio
+        rest = struct.pack("<I", len(pkt)) + pkt + (audio[i] if isinstance(audio, list) else audio)
         recs += struct.pack("<IiiI", len(rest), 0, 0, i) + rest
     return head + body + recs + bytes(16)
 
@@ -321,6 +321,47 @@ class Vid3(unittest.TestCase):
                                 "-pix_fmt", "rgb555le", "-"], capture_output=True)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(len(r.stdout), 176 * 160 * 2 * 96)
+            self.assertEqual(hashlib.md5(r.stdout).hexdigest(), md5, var)
+        if not ran:
+            self.skipTest("VID3_RINGTONE5 / VID3_RINGTONE6 not set")
+
+    def test_ringtone_audio_is_mus1_at_16000_hz(self):
+        import test_mocmus1 as m1
+        w, h = 32, 24
+        rng = random.Random(5)
+        packets = [random_packet(rng, w, h) for _ in range(3)]
+        chunks = [m1.BLOCKS[0:3], m1.BLOCKS[3:5], m1.BLOCKS[5:8]]
+        audio = [struct.pack("<I", 40 * len(c)) + b"".join(c) for c in chunks]
+        data = make_file(w, h, packets, audio=audio)
+        # the blocks decode as in a wxs1 clip
+        want = m1.pcm(m1.make_file(chunks)).stdout
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.mo")
+            with open(p, "wb") as f:
+                f.write(data)
+            r = subprocess.run([FFMPEG, "-v", "error", "-i", p, "-map", "0:a:0", "-f", "s16le", "-"],
+                               capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout, want)
+            self.assertEqual(len(want), 8 * 256 * 2)
+            r = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries",
+                                "stream=codec_name,sample_rate,channels:packet=pts,duration",
+                                "-of", "csv=p=0", p], capture_output=True, text=True)
+        self.assertEqual(sorted(r.stdout.split()), sorted(["mocmus1,16000,1", "0,768", "768,512", "1280,768"]))
+
+    def test_real_ringtones_audio(self):
+        want = {"VID3_RINGTONE5": "d683a0d9e4d949984ee3322336c4b4ec",
+                "VID3_RINGTONE6": "52d7958ca6edc05ffdf23ac936ce797b"}
+        ran = 0
+        for var, md5 in want.items():
+            p = os.environ.get(var)
+            if not p or not os.path.exists(p):
+                continue
+            ran += 1
+            r = subprocess.run([FFMPEG, "-v", "error", "-i", p, "-map", "0:a:0", "-f", "s16le", "-"],
+                               capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len(r.stdout), 238 * 256 * 2)
             self.assertEqual(hashlib.md5(r.stdout).hexdigest(), md5, var)
         if not ran:
             self.skipTest("VID3_RINGTONE5 / VID3_RINGTONE6 not set")

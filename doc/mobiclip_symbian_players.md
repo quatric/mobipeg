@@ -38,16 +38,18 @@ header comment describes the bitstream). The file is the usual `MOR3` header (24
 header region, see `moc3.c`) followed by:
 * eight `u32` at offset 0xf0: width, height, frame rate (8.8 fixed point, 0x1900 = 25 fps in
   both files), a word that is the file size minus 288 (where a signature-looking trailer
-  starts), a word of unknown meaning (5632 and 8668), and three more words (120, 96 and 1)
-  that the player stores but this decoder has no use for. Both ringtones are
+  starts), a word of unknown meaning (5632 and 8668), the size of the longest audio chunk (120) and two
+  more words (96 and 1) that the player stores but this decoder has no use for. Both ringtones are
   176x160, and not the 120x96 that the words at 0x104 suggest: the picture size is the first
   two words, and the player's object holds those two.
 * 96 records from 0x110, each a 16 byte head (`u32` size of the rest, two equal negative
   `i32`, `u32` frame number), then a `u32` size that covers the picture, the picture
-  (`u32` A, `u32` B and the streams, A + B + the bit words = that size minus 8), and 76 or 116
-  bytes, alternating, of audio. The audio is probably the `mus1` codec of the player (its
-  class tag is stored in the same object) and is not decoded: the bytes are high-entropy and
-  carry about 19 kbit/s.
+  (`u32` A, `u32` B and the streams, A + B + the bit words = that size minus 8), and the audio:
+  a `u32` length, 80 or 120 bytes alternating, and that many bytes of `mus1` blocks (2 or 3 of
+  them, 40 bytes each, see "The mus1 audio"). The sample rate is in no header word: the 25
+  pictures a second carry 238 blocks in 96 pictures, which is 16000 Hz (the word 120 above is
+  the size of the longest audio chunk, as the last header word of the other clips is). Both
+  ringtones decode, bit exact against the player's routine, to 60928 samples.
 * a record of size 0 and the trailer (an RSA-looking signature block).
 The picture is RGB555 (red in the high bits), 16 bits per pixel, predicted from the previous
 picture, coded as a quad tree of 8x8 blocks that split down to 2x1 and 1x2 pixels, with a
@@ -111,7 +113,8 @@ Windows Mobile package (240x224, 24 fps, 2104 frames) and `Mobiclip.mo` of the P
 
 Container (`moc3_read_wxs1_header` in `libavformat/moc3.c` has the layout): nine `u32` at
 offset `hdr_size` (width, height, rate in 8.8 fixed point, frame count, then flags, a trailer
-position, an unknown word, the audio tag `Mus1`/`mus2` and one more word), then one record per
+position, an unknown word, the audio tag `mus1`/`Mus1`/`mus2` and the size of the longest
+audio chunk), then one record per
 frame laid out like the `vid3` ones: `size`, two words that are only links between records,
 the frame number, the size of the picture, the picture, and the audio of the frame (a 32 bit
 length and that many bytes, 60 to 600 of them; see "The mus1 audio"). The picture is a MobiClip bitstream: 16 bit little endian words
@@ -219,17 +222,35 @@ emulator) on all the blocks of both clips, 6983 and 16498 of them, including the
 state running from block to block. The tables (`libavcodec/mocmus1_data.h`) are the
 player's, read from its image.
 
+The ringtones (`vid3`) carry the same codec mono at 16000 Hz, 2 or 3 blocks to a picture.
+
 The demuxer needs the sizes to add up: the audio of a record is its 32 bit length and that many
 bytes, which must be a whole number of blocks (of block pairs for `Mus1`), else the record has no
 audio. Audio timestamps count samples; seeking goes to the key frame and the audio starts at the
 sample the records before it add up to (found by the same pass that indexes the key frames).
 
+## The mus2 audio
+
+The Windows Mobile (`autoplay.mo`) and Palm OS (`Mobiclip.mo`) clips are tagged `mus2`. It is a
+CELP style speech codec (linear prediction, a pitch copy and sparse pulses) at 16000 Hz,
+mono, 128 samples to a block, and blocks of 10, 12, 14 or 20 bytes, so it is the smaller of the
+two audio codecs (about 88 bytes per picture of 24 or 25 per second, 5 or 6 blocks, 28 to 36
+kbit/s). The chunk of a record is whole blocks and, when the blocks add up to 2 mod 4 bytes,
+two bytes of padding. `libavcodec/mocmus2.c` decodes it as `mocmus2`; the comment at the top
+describes the fields, the tables (`mocmus2_data.h`) are the player's.
+
+The decoder is bit exact against the player's routine (`FUN_10022d54`, the block decoder, run
+under an emulator) on all the 10959 and 10960 blocks of the two clips and on synthetic streams
+that use every pulse layout, every kind of pitch lag and restarts of the stream in the middle,
+so the state (the excitation history, the reflection coefficients, the gain and the two
+filters it moves between) runs from block to block as in the player. `Mus2` would be two of
+them for stereo with the blocks alternating, as `Mus1` is; no clip has it, so that is the
+player's code read and not seen.
+
 ## What is left
 
 * `vid2` is the same decoder class as `vid3` with a different header; the one `MOC2` sample
   in the corpus has not been checked against it. `fvhd` has no sample.
-* The audio of `vxs1` and `wxs1` clips tagged `mus2` (the Windows Mobile and Palm OS clips) is not decoded.
-* The audio of the ringtones (`mus1`, 76 and 116 bytes per picture) is not decoded.
 * `.mopk` files are zip archives: `Folder.mopk` holds `Other.mo`, a header-only MOC5 clip (an RSA
   `pc` signature, a `TH` record, `cc` captions and `HE`, with no frames) that names a folder in
   the player, `WinMobilePlayer.mopk` holds the Windows Mobile player as two `.cab` files, and

@@ -43,8 +43,8 @@ your computer.
 | MO | `.mo` | Nintendo Wii | ✅ | ✅ |
 | MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MOC1 | `.mo` | Early Mobiclip phone clips | - | - (encrypted and licensed; recognised and refused with a reason, see `doc/mobiclip_moc1.md`) |
-| MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (video only, the audio is not decoded) | `mocvid3` | - |
-| MOC3 `wxs1` | `.mo` | MobiClip clips of the Symbian, Windows Mobile and Palm OS players (the `mus1` audio of the Symbian ones is decoded, `mus2` is not) | `mocwxs1`, `mocmus1` | - |
+| MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (with the `mus1` audio at 16000 Hz) | `mocvid3`, `mocmus1` | - |
+| MOC3 `wxs1` | `.mo` | MobiClip clips of the Symbian, Windows Mobile and Palm OS players (with the `mus1` and `mus2` audio) | `mocwxs1`, `mocmus1`, `mocmus2` | - |
 | MOC3 `vxs1` | `.mo` | Symbian phone clips (with the `mus1` audio) | `mocvxs1`, `mocmus1` | - |
 | MOC3 `fvhd`, MOA3 | `.mo` | Symbian phone clips and music | - | - (recognised and refused with a reason, see `doc/mobiclip_symbian_players.md`) |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |

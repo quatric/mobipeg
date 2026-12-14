@@ -516,6 +516,7 @@ extern const FFCodec ff_fastaudio_decoder;
 extern const FFCodec ff_vx_audio_decoder;
 extern const FFCodec ff_vx_audio_encoder;
 extern const FFCodec ff_mocmus1_decoder;
+extern const FFCodec ff_mocmus2_decoder;
 extern const FFCodec ff_ffwavesynth_decoder;
 extern const FFCodec ff_flac_encoder;
 extern const FFCodec ff_flac_decoder;
