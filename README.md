@@ -40,7 +40,7 @@ your computer.
 | iQue AV Centre | `.gba` | Game Boy Advance (iQue AV Centre ROM) | - | ✅ (name the format: `-f iqueav`; see `doc/iqueav.md`) |
 | HVQM4 | `.h4m` | GameCube / Wii (Hudson Soft) | ✅ | ✅ |
 | MIVF (M2Y1 / M2Y2) | `.mivf` | Nintendo 3DS homebrew | ✅ | ✅ |
-| MO | `.mo` | Nintendo Wii | ✅ | ✅ |
+| MO | `.mo` | Nintendo Wii (MOC5 is also used for the instruction movies of Brother embroidery/sewing machines, found in their `.upf` firmware updates) | ✅ | ✅ |
 | MOC2 / MOC3 | `.mo` | Fisher-Price Pixter Multimedia (early MobiClip) | - | ✅ (and Em-Flash movies) |
 | MOC1 | `.mo` | Early Mobiclip phone clips | - | - (encrypted and licensed; recognised and refused with a reason, see `doc/mobiclip_moc1.md`) |
 | MOR3 `vid3` | `.mo` | Symbian phone ringtone clips (with the `mus1` audio at 16000 Hz) | `mocvid3`, `mocmus1` | - |
