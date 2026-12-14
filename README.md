@@ -226,10 +226,10 @@ python3 encode.py flipnote3d pcm input.mp4 --flipnote-key kwz_key.der
 MOC2 and MOC3 are the two MobiClip container generations that predate the
 `.mo` layout the `mo` demuxer reads, and use the same `.mo` extension. The
 `moc3` demuxer covers the `fla2`, `fla3`, `gvi3`, `vid2`, `vid3`, `vxs1` and `wxs1` payload
-tags; `vid2` carries MOC5-style chunk headers, `vid3` (the `MOR3` ringtones) is decoded by
+tags; `vid2` and `vid3` (the `MOR3` ringtones) are decoded by
 `mocvid3`, `vxs1` by `mocvxs1` and `wxs1` by `mocwxs1` (`doc/mobiclip_symbian_players.md`), while `fla2`, `fla3` and
 `gvi3` are Em-Flash movies (below). It is decode-only (new files are written
-in the `mo` layout), and `vid2` seeking is not implemented. Its header size is not fixed (64 bytes on MOC2,
+in the `mo` layout), and `vid2` and `vid3` can only be rewound, not sought. Its header size is not fixed (64 bytes on MOC2,
 240/284/288/292 on MOC3), so it is read from the header rather than assumed.
 
 MobiClip HD (`MOHD`, internally VX2) is the DS bitstream with slices and a length in front of every frame; it is
