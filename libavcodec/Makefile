@@ -581,6 +581,7 @@ OBJS-$(CONFIG_FVMV_AUDIO_DECODER)      += fvmvdec.o fvmv_audio_ref.o
 OBJS-$(CONFIG_GBAMOBI_DECODER)         += gbamobidec.o gbamobi.o
 OBJS-$(CONFIG_GBAMOBI_AUDIO_DECODER)   += gbamobidec.o gbamobi.o
 OBJS-$(CONFIG_VID2GBA_DECODER)         += vid2gba.o
+OBJS-$(CONFIG_GBAV_DECODER)            += gbav.o
 OBJS-$(CONFIG_VID2GBA_AUDIO_DECODER)   += vid2gba.o
 OBJS-$(CONFIG_AGV_DECODER)             += agvdec.o
 OBJS-$(CONFIG_AGV_ENCODER)             += agvenc.o

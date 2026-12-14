@@ -186,7 +186,7 @@ static av_cold int v2g_audio_init(AVCodecContext *avctx)
      * in vid2gba, 4 + samples per VBlank / 2 on the VMKFS carts */
     if (!avctx->block_align)
         avctx->block_align = V2G_AUDIO_BLOCK_BYTES;
-    if (avctx->block_align < 8 || avctx->block_align > 4 + 65535)
+    if (avctx->block_align < 8 || avctx->block_align > (1 << 20))
         return AVERROR_INVALIDDATA;
     avctx->sample_fmt = AV_SAMPLE_FMT_S16;
     return 0;
