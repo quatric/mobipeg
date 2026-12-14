@@ -450,6 +450,7 @@ OBJS-$(CONFIG_VID2GBA_DEMUXER)           += vid2gba.o
 OBJS-$(CONFIG_IQUEAV_DEMUXER)            += iqueav.o
 OBJS-$(CONFIG_GBAVMK_DEMUXER)            += gbavmk.o
 OBJS-$(CONFIG_GBAV_DEMUXER)              += gbav.o
+OBJS-$(CONFIG_M3GBM_DEMUXER)             += m3gbm.o
 OBJS-$(CONFIG_AGV_DEMUXER)               += agvdec.o
 OBJS-$(CONFIG_AGV_MUXER)                 += agvenc.o
 OBJS-$(CONFIG_AGV_GBA_MUXER)             += agvenc.o

@@ -336,6 +336,7 @@ extern const FFInputFormat  ff_fvmv_demuxer;
 extern const FFInputFormat  ff_gbamobi_demuxer;
 extern const FFInputFormat  ff_vid2gba_demuxer;
 extern const FFInputFormat  ff_gbav_demuxer;
+extern const FFInputFormat  ff_m3gbm_demuxer;
 extern const FFInputFormat  ff_iqueav_demuxer;
 extern const FFInputFormat  ff_gbavmk_demuxer;
 extern const FFInputFormat  ff_agv_demuxer;

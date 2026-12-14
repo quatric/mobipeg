@@ -2147,6 +2147,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
+        .id        = AV_CODEC_ID_M3GBM,
+        .type      = AVMEDIA_TYPE_VIDEO,
+        .name      = "m3gbm",
+        .long_name = NULL_IF_CONFIG_SMALL("M3 Movie Player GBM video"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
         .id        = AV_CODEC_ID_PCM_S16LE,
         .type      = AVMEDIA_TYPE_AUDIO,
         .name      = "pcm_s16le",
@@ -3817,6 +3824,13 @@ static const AVCodecDescriptor codec_descriptors[] = {
         .type      = AVMEDIA_TYPE_AUDIO,
         .name      = "vid2gba_audio",
         .long_name = NULL_IF_CONFIG_SMALL("vid2gba / VMKFS cartridge IMA ADPCM audio"),
+        .props     = AV_CODEC_PROP_LOSSY,
+    },
+    {
+        .id        = AV_CODEC_ID_M3GBS,
+        .type      = AVMEDIA_TYPE_AUDIO,
+        .name      = "m3gbs",
+        .long_name = NULL_IF_CONFIG_SMALL("M3 Movie Player GBS audio"),
         .props     = AV_CODEC_PROP_LOSSY,
     },
     {
