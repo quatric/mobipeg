@@ -1,0 +1,190 @@
+{
+  "method": "Real ARM7TDMI decoder routines from retail Mobiclip v1 ROMs executed in Unicorn on clean-room synthetic deterministic inputs; expected outputs captured byte-for-byte. No retail audio/video frame data is used.",
+  "files": {
+    "audio_zero_in.bin": {
+      "sha256": "de47c9b27eb8d300dbb5f2c353e632c393262cf06340c4fa7f1b40c4cbd36f90",
+      "bytes": 20,
+      "description": "synthetic ADPCM payload pred=0 step_idx=0 words=4"
+    },
+    "audio_zero_out.bin": {
+      "sha256": "f5a5fd42d16a20302798ef6ed309979b43003d2320d9f0e8ea9831a92759fb4b",
+      "bytes": 64,
+      "description": "ARM DirectSound i8 output, 64 samples"
+    },
+    "audio_maxcode_in.bin": {
+      "sha256": "74f4fedd6dabf6259504c9f83e3ab2c88d27cbbc63fc5edc35ed48f0c144b8b5",
+      "bytes": 20,
+      "description": "synthetic ADPCM payload pred=1000 step_idx=10 words=4"
+    },
+    "audio_maxcode_out.bin": {
+      "sha256": "a2ffddaa5c675afd989fc85e108ed844fc6e19a6277def92cc44634b3570bf31",
+      "bytes": 64,
+      "description": "ARM DirectSound i8 output, 64 samples"
+    },
+    "audio_wrap88_in.bin": {
+      "sha256": "e2fcf8423ba4f90f0baa6665bfb04e69b8130222f89d015d97d5d332ef19de39",
+      "bytes": 20,
+      "description": "synthetic ADPCM payload pred=-20000 step_idx=88 words=4"
+    },
+    "audio_wrap88_out.bin": {
+      "sha256": "484e6d76ddb4633f8b53b85575e90b420c7f3e506c8cb64c21b7a2d44b4d3a21",
+      "bytes": 64,
+      "description": "ARM DirectSound i8 output, 64 samples"
+    },
+    "audio_wrap85_in.bin": {
+      "sha256": "d3deb93866ad09dc4085cda1223bdccd1f47b561928a9da1ff9c52bee37729c8",
+      "bytes": 20,
+      "description": "synthetic ADPCM payload pred=32767 step_idx=85 words=4"
+    },
+    "audio_wrap85_out.bin": {
+      "sha256": "4f819adcca98bc43c2440ab1f72c264dabc1167c8fa6c81a055fe8069e0d879b",
+      "bytes": 64,
+      "description": "ARM DirectSound i8 output, 64 samples"
+    },
+    "audio_min84_in.bin": {
+      "sha256": "77243972dc42ab07affad87dab53bf1433c871e5f14248a76f3bf829f425c4da",
+      "bytes": 20,
+      "description": "synthetic ADPCM payload pred=-32768 step_idx=84 words=4"
+    },
+    "audio_min84_out.bin": {
+      "sha256": "7122623903a7eecedf169119d9f2fc1de6c76b29308fa1881463a26eb343c49c",
+      "bytes": 64,
+      "description": "ARM DirectSound i8 output, 64 samples"
+    },
+    "audio_ramp44_in.bin": {
+      "sha256": "f2812eff7783a9e5e8b0282801e2d79c5852c59f4151cd079f5b2fb2ffbb5120",
+      "bytes": 36,
+      "description": "synthetic ADPCM payload pred=12345 step_idx=44 words=8"
+    },
+    "audio_ramp44_out.bin": {
+      "sha256": "772243e0336f2ddf4f6c3a665f5d4fe9e4cc2712b276ca83730e2db64108b2da",
+      "bytes": 128,
+      "description": "ARM DirectSound i8 output, 128 samples"
+    },
+    "iframe_in.bin": {
+      "sha256": "d9417bb485e04f54739172cd3304b91a1bc3ce38cb1396738f391eb820d23b03",
+      "bytes": 1200,
+      "description": "synthetic 240x160 I-frame, 150 BTC blocks (deterministic PRNG)"
+    },
+    "iframe_out.bin": {
+      "sha256": "15b100009ac808c3fd4fde0ddb5830832d5f190163b97fe615e5210226a69b5c",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "deblock_in.bin": {
+      "sha256": "907e527f3e6b2d4b2bf02859ed430730a98bd8270a8030b570cdf63e0c665ee5",
+      "bytes": 76800,
+      "description": "synthetic random BGR555 framebuffer (deterministic PRNG)"
+    },
+    "deblock_out.bin": {
+      "sha256": "bcd498e3776e2411d0a5277482ebbc0737507886478326c6db6fc1d5172c17d6",
+      "bytes": 76800,
+      "description": "ARM deblocked framebuffer, u16 LE"
+    },
+    "pframe_skip_in.bin": {
+      "sha256": "0bb3f2f90456ea6ada45c04ebc03ed96348d61e61859d51d2154604f9bb51c4e",
+      "bytes": 156,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_skip_out.bin": {
+      "sha256": "e1f315b83446058109e4f34f29e8503bc9cf4b75f622e564ef1f23bb4c43224b",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_mv_in.bin": {
+      "sha256": "5b36dae9ad52e0ff6d544cd9543ce5ff0d98f67f0294a5a65e9d8b9f6cef61b7",
+      "bytes": 157,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_mv_out.bin": {
+      "sha256": "8a2f60716ecfdce507595b31756683f6a87a8d3e03aa3e574192f135d3b3f5a8",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_mvres_in.bin": {
+      "sha256": "f612b063b48ccb551ff89ac724763e1e0fb00031adc0e3e2ff35582346d541a5",
+      "bytes": 159,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_mvres_out.bin": {
+      "sha256": "5e54d4da69ab67dcc7adf34a8e9d251f5cfe382b2efaf4283ad3953511f822f7",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_solid_in.bin": {
+      "sha256": "b4bf69998629c5edacd767ab72eff4fae99e027581074630ac54a70fc2da54b4",
+      "bytes": 158,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_solid_out.bin": {
+      "sha256": "f49627218a3bcc117c75babe74866f4b64ccab54db67572ad16b8b57e796131b",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_hsplit_in.bin": {
+      "sha256": "f1214934a82482ed52904d9bb589a6323b4f45f3ce577ffb068f2acc6477a815",
+      "bytes": 158,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_hsplit_out.bin": {
+      "sha256": "364772dbd92e3e72c25075973281d2326312094c772abd44938ef6bc15b77636",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_vsplit_in.bin": {
+      "sha256": "5caa55f43a45a9a830af2da152a965e098d0a81777db98d282bef32a1217821a",
+      "bytes": 158,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_vsplit_out.bin": {
+      "sha256": "b4ee5135a454ae2fd4eea81565066eaeaec401e708078e611ddef3776dec5f17",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_leaf_literal_in.bin": {
+      "sha256": "0e64176a994f6b8504c0e7c2ede48ca8afed8775649aec668b85147a5af271dc",
+      "bytes": 164,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_leaf_literal_out.bin": {
+      "sha256": "3206702b6c3c8d2def003dfde292fea341ad5f7a4009f39768364f782fbe7c5d",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_leaf_solid_in.bin": {
+      "sha256": "1cc603a53997cbcd7567a78b687896a089c9c4cd150072002c56756e1c908a04",
+      "bytes": 162,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_leaf_solid_out.bin": {
+      "sha256": "10e7a551d538e486d5317f1a6862336030038f3545fb82c1bb943b3f1310d5c3",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "pframe_leaf_mvres_in.bin": {
+      "sha256": "4a7df88d94eb593b221e6ad99bfd5f95929aaada6e213620eadb24c44fd6a971",
+      "bytes": 163,
+      "description": "synthetic P-frame payload (ctrl/pixel/mv sub-streams), first block custom, rest skip"
+    },
+    "pframe_leaf_mvres_out.bin": {
+      "sha256": "e4e9b8974ef933fc2b07b5cbe727eed8216d140b3f0d0f07dd2a06b82c1f4707",
+      "bytes": 76800,
+      "description": "ARM decoded BGR555 framebuffer, u16 LE"
+    },
+    "type2_mvres_in.bin": {
+      "sha256": "f612b063b48ccb551ff89ac724763e1e0fb00031adc0e3e2ff35582346d541a5",
+      "bytes": 159,
+      "description": "synthetic Type-2 frame payload (P-frame stage mvres)"
+    },
+    "type2_mvres_out.bin": {
+      "sha256": "76ec3cc4ad164d01bcd5264e34f577ff1a22d27cbe81b4978a569bd881b9df11",
+      "bytes": 76800,
+      "description": "ARM P-frame + deblock BGR555 framebuffer, u16 LE"
+    },
+    "prev_reference.bin": {
+      "sha256": "e1f315b83446058109e4f34f29e8503bc9cf4b75f622e564ef1f23bb4c43224b",
+      "bytes": 76800,
+      "description": "deterministic previous frame: pixel i = i mod 32768, u16 LE"
+    }
+  }
+}

@@ -344,6 +344,7 @@ enum AVCodecID {
     AV_CODEC_ID_EMFLASH,
     AV_CODEC_ID_M2Y1,
     AV_CODEC_ID_BINKVIDEO2,
+    AV_CODEC_ID_GBAMOBI,
     AV_CODEC_ID_AGV,
 
     /* various PCM "codecs" */
@@ -598,6 +599,7 @@ enum AVCodecID {
     AV_CODEC_ID_ADS_GBA_AUDIO,
     AV_CODEC_ID_FVMV_AUDIO,
     AV_CODEC_ID_CAIMANS22_AUDIO,
+    AV_CODEC_ID_GBAMOBI_AUDIO,
 
     /* subtitle codecs */
     AV_CODEC_ID_FIRST_SUBTITLE = 0x17000,          ///< A dummy ID pointing at the start of subtitle codecs.
