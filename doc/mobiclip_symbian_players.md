@@ -29,7 +29,7 @@ test):
 Each video type has its own decoder class in the player (a different constructor for
 `vid2`/`vid3`, for `vxs1` and for `wxs1`). No sample with an `fvhd` tag is in the archive.
 
-`moc3` recognises these tags and `MOR3`/`MOA3`, decodes `vid3` and `wxs1` (below) and refuses
+`moc3` recognises these tags and `MOR3`/`MOA3`, decodes `vid3`, `vxs1` and `wxs1` (below) and refuses
 what it cannot decode with a message that says so, instead of passing the payload to the Mobiclip
 decoder as it once did for `vid3`.
 ## The `vid3` format (decoded)
@@ -148,10 +148,35 @@ How it was found (all static, the ARM code was only ever run as data in an emula
   table set; the emulated code's 6 bit lookup for the macroblock type has the code lengths
   of the second set.
 
-`vxs1` (the Jetski clip) is a different class, with its own decoder at 0x10023f08 (four
-buffers, three references and a macroblock loop with a median motion predictor, so it looks
-like the VX family). The DS `vx` decoder fails on its first macroblock, so it is another
-variant and stays refused.
+## The `vxs1` format (decoded)
+
+`vxs1` is read by the `moc3` demuxer and the `mocvxs1` decoder. The one clip in the
+archive is the Jetski demo (176x208, 25 fps, 1014 frames).
+
+The container is the `wxs1` one with a tenth word in the header, the quantizer index (28), at
+offset 28 where `wxs1` has the audio tag; the tag moves to 32 and the records start 40 bytes
+after the header region instead of 36. Nothing in a picture says it is a key frame, so the
+demuxer flags the first one only and a seek goes back to the start.
+
+The pictures are the frames of the GBA Video `VXGB` codec, the one `gba_vx` reads
+(`ff_vx_decode_gba_vframe` in `libavcodec/vx.c`): 16x16 macroblocks, intra prediction or
+inter prediction from the last three pictures, CAVLC residuals with 4x4 transforms. Only the
+container differs: a frame is a packet of its own, a bitstream of 16 bit little endian words
+read most significant bit first, with no alignment between frames. The player's decoder is the
+ARM code at 0x10023f08 (constructor 0x1002306c; a ring of four buffers with a pitch of 256, the
+two chroma planes interleaved byte by byte). It scales the residuals with a table at 0x1003b330
+(the H.264 dequantisation scales 10, 13, 16 ... times 2 to the quantizer divided by 6), which
+`ff_vx_calc_qtab` expands in the same way. The colours are the VX ones (`Y + 2v`,
+`Y - u/2 - v`, `Y + 2u`), and the clip looks right: a jet ski on a blue sea.
+
+Checked the same way as `wxs1`: the ARM code was run in the Unicorn emulator on every picture
+and the pictures (luma and both chroma planes) and the RGB output of the real `ffmpeg` agree
+for all 1014 frames, no difference.
+
+Two defects of `vx.c` that this clip's fuzzing found, in code the GBA decoders share and that
+only a damaged stream reaches, are fixed: a run length longer than the zeros left (an
+index below the first run table), and the 4x4 bookkeeping of a block at the right or bottom
+edge, which wrote one cell beyond its table.
 
 ## Licensing, confirmed
 
@@ -169,10 +194,9 @@ ARM) and the Moore's law whitepaper; neither gives a bitstream.
 
 ## What is left
 
-* The decoder for `vxs1` exists only as ARM code in `Mobiclip-s60` and the demo apps; the
-  same method as for `vid3` and `wxs1` would apply (see "The `wxs1` format" for how the
-  decoder was found). `vid2` is the same decoder class as `vid3` with a different
-  header; the one `MOC2` sample in the corpus has not been checked against it.
+* `vid2` is the same decoder class as `vid3` with a different header; the one `MOC2` sample
+  in the corpus has not been checked against it. `fvhd` has no sample.
+* The audio of `vxs1` and `wxs1` clips (`mus1`, `mus2`) is not decoded either.
 * The audio of the ringtones (`mus1`, 76 and 116 bytes per picture) is not decoded.
 * `.mopk` files are zip archives: `Folder.mopk` holds `Other.mo`, a header-only MOC5 clip (an RSA
   `pc` signature, a `TH` record, `cc` captions and `HE`, with no frames) that names a folder in

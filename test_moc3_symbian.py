@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""MOC3 clips of the Symbian players whose codecs only exist as ARM code (vxs1,
-fvhd video, mus1/mus2 music, and the mus types of MOA3 files). The demuxer names them and
+"""MOC3 clips of the Symbian players whose codecs only exist as ARM code (fvhd video,
+mus1/mus2 music, and the mus types of MOA3 files). The demuxer names them and
 refuses with a reason instead of handing garbage to the Mobiclip decoder. Files are built
 in the test; only FFMPEG and FFPROBE are needed.
 """
@@ -27,7 +27,7 @@ class SymbianTags(unittest.TestCase):
                                capture_output=True, text=True)
         return r.returncode, r.stderr + r.stdout
     def test_unimplemented_tags_are_named_and_refused(self):
-        for magic, tag in ((b"MOC3", b"vxs1"), (b"MOC3", b"fvhd"),
+        for magic, tag in ((b"MOC3", b"fvhd"),
                            (b"MOA3", b"mus1"), (b"MOA3", b"Mus2")):
             rc, out = self.probe(make(magic, tag))
             self.assertNotEqual(rc, 0, (magic, tag))
@@ -45,6 +45,12 @@ class SymbianTags(unittest.TestCase):
         rc, out = self.probe(make(b"MOC3", b"wxs1"))
         self.assertNotEqual(rc, 0)
         self.assertIn("invalid wxs1 header", out)
+    def test_vxs1_magic_is_accepted_by_the_probe(self):
+        # vxs1 clips are decoded (test_mocvxs1.py)
+        rc, out = self.probe(make(b"MOC3", b"vxs1"))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("invalid vxs1 header", out)
+
     def test_unknown_tag_is_still_not_moc3(self):
         rc, out = self.probe(make(b"MOC3", b"abcd"))
         self.assertNotIn("recognised", out)
