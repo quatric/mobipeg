@@ -350,6 +350,7 @@ enum AVCodecID {
     AV_CODEC_ID_GBAV,
     AV_CODEC_ID_M3GBM,
     AV_CODEC_ID_MOCVID3,
+    AV_CODEC_ID_MOCWXS1,
 
     /* various PCM "codecs" */
     AV_CODEC_ID_FIRST_AUDIO = 0x10000,     ///< A dummy id pointing at the start of audio codecs

@@ -272,6 +272,8 @@ typedef struct MobiClipContext {
 
     int current_pic;
     int moflex;
+    int mv_set;         /* which of the two motion VLC sets the P frames use */
+    int wxs1;           /* the Symbian/Windows Mobile/Palm OS variant, see below */
     int dct_tab_idx;
     int quantizer;
 
@@ -325,6 +327,8 @@ static av_cold int mobiclip_init(AVCodecContext *avctx)
 
     ff_bswapdsp_init(&s->bdsp);
     s->debug = !!getenv("MOBI_DECDBG");
+    s->wxs1  = avctx->codec_id == AV_CODEC_ID_MOCWXS1;
+    s->mv_set = s->wxs1;
 
     avctx->pix_fmt = AV_PIX_FMT_YUV420P;
 
@@ -1263,7 +1267,7 @@ static int predict_motion(AVCodecContext *avctx,
         for (int i = 0; i < 2; i++) {
             int ret, idx2;
 
-            idx2 = get_vlc2(gb, mv_vlc[s->moflex][tidx], MOBI_MV_VLC_BITS, 1);
+            idx2 = get_vlc2(gb, mv_vlc[s->mv_set][tidx], MOBI_MV_VLC_BITS, 1);
 
             if (s->debug)
                 av_log(avctx, AV_LOG_INFO,
@@ -1379,6 +1383,17 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
         frame->pict_type = AV_PICTURE_TYPE_I;
         frame->flags |= AV_FRAME_FLAG_KEY;
         s->moflex = get_bits1(gb);
+        /* The wxs1 decoder of the phone players (a block of hand written ARM
+         * code, run on the Motocross clips, the Windows Mobile autoplay clip and
+         * the Palm OS clip) never looks at this bit.  It always takes the DS
+         * order of the chroma planes, the YCgCo output and the second set of
+         * motion VLCs, which the DS decoder uses when the bit is set. */
+        if (s->wxs1) {
+            s->moflex = 0;
+            s->mv_set = 1;
+        } else {
+            s->mv_set = s->moflex;
+        }
         s->dct_tab_idx = get_bits1(gb);
 
         ret = setup_qtables(avctx, get_bits(gb, 6));
@@ -1418,7 +1433,7 @@ static int mobiclip_decode(AVCodecContext *avctx, AVFrame *rframe,
                 motion[x / 16 + 2].x = 0;
                 motion[x / 16 + 2].y = 0;
 
-                idx = get_vlc2(gb, mv_vlc[s->moflex][0], MOBI_MV_VLC_BITS, 1);
+                idx = get_vlc2(gb, mv_vlc[s->mv_set][0], MOBI_MV_VLC_BITS, 1);
 
                 if (s->debug)
                     av_log(avctx, AV_LOG_INFO, "[DEC] MB(%d,%d) bitpos=%d idx=%d\n",
@@ -1535,6 +1550,20 @@ const FFCodec ff_mobiclip_decoder = {
     CODEC_LONG_NAME("MobiClip Video"),
     .p.type         = AVMEDIA_TYPE_VIDEO,
     .p.id           = AV_CODEC_ID_MOBICLIP,
+    .priv_data_size = sizeof(MobiClipContext),
+    .init           = mobiclip_init,
+    FF_CODEC_DECODE_CB(mobiclip_decode),
+    .flush          = mobiclip_flush,
+    .close          = mobiclip_close,
+    .p.capabilities = AV_CODEC_CAP_DR1,
+    .caps_internal  = FF_CODEC_CAP_INIT_CLEANUP,
+};
+
+const FFCodec ff_mocwxs1_decoder = {
+    .p.name         = "mocwxs1",
+    CODEC_LONG_NAME("MobiClip wxs1 (Symbian, Windows Mobile, Palm OS)"),
+    .p.type         = AVMEDIA_TYPE_VIDEO,
+    .p.id           = AV_CODEC_ID_MOCWXS1,
     .priv_data_size = sizeof(MobiClipContext),
     .init           = mobiclip_init,
     FF_CODEC_DECODE_CB(mobiclip_decode),

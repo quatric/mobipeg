@@ -566,6 +566,7 @@ OBJS-$(CONFIG_MLP_DECODER)             += mlpdec.o mlpdsp.o
 OBJS-$(CONFIG_MLP_ENCODER)             += mlpenc.o mlp.o
 OBJS-$(CONFIG_MMVIDEO_DECODER)         += mmvideo.o
 OBJS-$(CONFIG_MOBICLIP_DECODER)        += mobiclip.o
+OBJS-$(CONFIG_MOCWXS1_DECODER)         += mobiclip.o
 OBJS-$(CONFIG_FASTVIDEO_DECODER)       += fastvideo.o
 OBJS-$(CONFIG_FASTVIDEO_ENCODER)       += fastvideo.o
 OBJS-$(CONFIG_FVFH_DECODER)            += fvfh.o
