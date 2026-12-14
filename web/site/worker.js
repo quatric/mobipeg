@@ -42,9 +42,20 @@ function receive() {
   return all;
 }
 
+function hashBytes(buf, len) {
+  let h1 = 0x811c9dc5, h2 = 0x9e3779b9;
+  if (!buf) return "0:0";
+  for (let i = 0; i < len; i++) {
+    const b = buf[i];
+    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 + b + (i & 255), 0x85ebca6b) >>> 0;
+  }
+  return `${h1}:${h2}`;
+}
+
 // Synchronous, called from Python.  Returns { code, stdout, stderr } with the
 // captured streams as Uint8Array (or null when not captured).
-function runTool(argv, stdinBytes, capOut, capErr, cwd) {
+function runTool(argv, stdinBytes, capOut, capErr, cwd, envJson) {
   const FS = pyodide.FS;
   const files = [], transfer = [], present = new Set(), dirs = [];
   for (const d of SHARED_DIRS) {
@@ -52,18 +63,20 @@ function runTool(argv, stdinBytes, capOut, capErr, cwd) {
       present.add(p);
       const node = FS.lookupPath(p).node;
       const last = sent.get(p);
-      if (last && last.contents === node.contents && last.size === node.usedBytes) continue;
+      const hash = hashBytes(node.contents, node.usedBytes);
+      if (last && last.size === node.usedBytes && last.hash === hash) continue;
       const data = node.contents ? node.contents.slice(0, node.usedBytes) : new Uint8Array(0);
       files.push({ path: p, data });
       transfer.push(data.buffer);
-      sent.set(p, { contents: node.contents, size: node.usedBytes });
+      sent.set(p, { size: node.usedBytes, hash });
     }
   }
   const removed = [...sent.keys()].filter((p) => !present.has(p));
   for (const p of removed) sent.delete(p);
   const stdin = stdinBytes ? new Uint8Array(stdinBytes) : null;
+  const env = envJson ? JSON.parse(envJson) : null;
   toolPort.postMessage(
-    { argv: [...argv].map(String), stdin, files, removed, dirs, capOut: !!capOut, capErr: !!capErr, cwd: cwd || FS.cwd() },
+    { argv: [...argv].map(String), stdin, files, removed, dirs, capOut: !!capOut, capErr: !!capErr, cwd: cwd || FS.cwd(), env },
     transfer
   );
 
@@ -78,7 +91,7 @@ function runTool(argv, stdinBytes, capOut, capErr, cwd) {
     try { FS.mkdirTree(f.path.slice(0, f.path.lastIndexOf("/")) || "/"); } catch {}
     FS.writeFile(f.path, data);
     const node = FS.lookupPath(f.path).node;
-    sent.set(f.path, { contents: node.contents, size: node.usedBytes }); // tool.js already has it
+    sent.set(f.path, { size: node.usedBytes, hash: hashBytes(node.contents, node.usedBytes) }); // tool.js already has it
   }
   for (const p of header.removed) {
     try { FS.unlink(p); } catch {}

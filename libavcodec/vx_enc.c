@@ -1358,7 +1358,7 @@ static void vxpp_build_coef_tables(VXEncContext *s, const uint8_t *blob)
         const int run = (cell >> 9) & 63, last = cell >> 15;
         const int code_len = len - 1;
 
-        if ((idx >> 5) == 3 || len < 2 || !level || run > 15)
+        if ((idx >> 5) == 3 || len < 2 || len > 13 || !level || run > 15)
             continue;
         if (s->coef_len[last][run][level])
             continue;

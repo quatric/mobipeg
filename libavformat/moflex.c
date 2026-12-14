@@ -545,7 +545,7 @@ static int moflex_parse_trailer(AVFormatContext *s)
             int w = avio_rl16(pb);
             int h = avio_rl16(pb);
             int data_sz = len - 4;
-            if (w > 0 && h > 0 && data_sz == w * h * 2) {
+            if (w > 0 && h > 0 && (int64_t)data_sz == (int64_t)w * h * 2) {
                 AVStream *st = avformat_new_stream(s, NULL);
                 if (st) {
                     st->disposition |= AV_DISPOSITION_ATTACHED_PIC;
@@ -635,7 +635,8 @@ static int moflex_parse_trailer(AVFormatContext *s)
                     m->tr_audio_rate = rate;
                     m->tr_audio_channels = ch;
                     m->tr_audio_pkt_samples = samp_pkt ? samp_pkt : 1024;
-                    m->tr_audio_pkt_size = ch * 4 + (m->tr_audio_pkt_samples / 2) * ch;
+                    int64_t pkt_sz64 = (int64_t)ch * 4 + (int64_t)(m->tr_audio_pkt_samples / 2) * ch;
+                    m->tr_audio_pkt_size = (ch > 0 && ch <= 8 && pkt_sz64 <= INT_MAX) ? (int)pkt_sz64 : 0;
                     m->tr_audio_total_pkts = m->tr_audio_pkt_size > 0 ? (aud_len / m->tr_audio_pkt_size) : 0;
                     m->tr_audio_next_pkt = 0;
                 }
@@ -733,7 +734,7 @@ static int moflex_read_packet(AVFormatContext *s, AVPacket *pkt)
             /* Deliver trailer audio packets due at current sync timestamp */
             if (m->tr_audio_stream >= 0 && m->tr_audio_total_pkts > 0 &&
                 s->streams[m->tr_audio_stream]->discard < AVDISCARD_ALL) {
-                int64_t target_samples = (m->ts * m->tr_audio_rate) / 1000000LL;
+                int64_t target_samples = av_rescale_q(m->ts, (AVRational){1, 1000000}, (AVRational){1, m->tr_audio_rate});
                 int target_pkt = target_samples / m->tr_audio_pkt_samples;
                 if (m->tr_audio_next_pkt < target_pkt && m->tr_audio_next_pkt < m->tr_audio_total_pkts) {
                     int64_t cur_pos = avio_tell(pb);

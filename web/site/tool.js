@@ -92,11 +92,16 @@ async function run(req) {
       stdout: sink("out", req.capOut, out),
       stderr: sink("err", req.capErr, err),
       preRun: [(m) => {
-        const FS = (m || Module).FS;
+        const mod = m || Module;
+        const env = mod.ENV || Module.ENV;
+        if (env && req.env) {
+          for (const [k, v] of Object.entries(req.env)) env[k] = String(v);
+        }
+        const FS = mod.FS;
         for (const d of [...SHARED_DIRS, ...req.dirs]) FS.mkdirTree(d); // empty ones too, e.g. /work/out
         for (const [p, data] of store) {
           FS.mkdirTree(parent(p));
-          FS.writeFile(p, data, { canOwn: true });
+          FS.writeFile(p, data);
         }
         FS.mkdirTree(req.cwd);
         FS.chdir(req.cwd);
@@ -124,8 +129,16 @@ async function run(req) {
       seen.add(p);
       const node = FS.lookupPath(p).node;
       const old = store.get(p);
-      if (old && node.contents === old && node.usedBytes === old.length) continue;
-      const data = node.contents ? node.contents.slice(0, node.usedBytes) : new Uint8Array(0);
+      const len = node.usedBytes;
+      if (old && old.length === len) {
+        let same = true;
+        const cur = node.contents;
+        for (let i = 0; i < len; i++) {
+          if (old[i] !== cur[i]) { same = false; break; }
+        }
+        if (same) continue;
+      }
+      const data = node.contents ? node.contents.slice(0, len) : new Uint8Array(0);
       store.set(p, data);
       files.push({ path: p, size: data.length });
       blobs.push(data);

@@ -885,10 +885,13 @@ def chunked_video(
     atexit.register(shutil.rmtree, workdir, True)
     audio_job = None
     if audio_opts is not None and probe_has_audio(inputs[0]):
+        aud_map = [] if "-map" in audio_opts else ["-map", "0:a:0"]
         audio_job = subprocess.Popen(
             [FFENC, "-nostdin", "-y", "-v", "error"]
             + input_fmt(inputs[0])
-            + ["-i", inputs[0], "-map", "0:a:0", "-vn", "-sn", "-dn"]
+            + ["-i", inputs[0]]
+            + aud_map
+            + ["-vn", "-sn", "-dn"]
             + audio_opts
             + [os.path.join(workdir, CHUNK_AUDIO)]
         )
@@ -1492,6 +1495,43 @@ def encode_caimans22(parsed, extra_args):
             return
     print("\nencode complete:")
     report_outputs(out)
+
+
+def super_moflex_opts(parsed, start_idx):
+    """Build extra inputs and ffmpeg options for Super MOFLEX extensions."""
+    x_in = []
+    x_opts = []
+    if parsed.lang:
+        x_opts.extend(["-metadata:s:a:0", f"language={parsed.lang}"])
+    input_cursor = start_idx
+    langs2 = [x.strip() for x in parsed.lang2.split(",")] if parsed.lang2 else []
+    for a_index, a_path in enumerate(parsed.audio2[:7], start=1):
+        x_in.extend(["-i", a_path])
+        x_opts.extend(
+            ["-map", f"{input_cursor}:a:0", f"-c:a:{a_index}", "pcm_s16le"]
+        )
+        if a_index <= len(langs2) and langs2[a_index - 1]:
+            x_opts.extend(
+                [f"-metadata:s:a:{a_index}", f"language={langs2[a_index - 1]}"]
+            )
+        input_cursor += 1
+    for srt_index, srt_path in enumerate(parsed.srt):
+        x_in.extend(["-i", srt_path])
+        sub_codec = "ass" if srt_path.lower().endswith((".ass", ".ssa")) else "subrip"
+        x_opts.extend(["-map", f"{input_cursor}:s:0", f"-c:s:{srt_index}", sub_codec])
+        parts = os.path.basename(srt_path).split(".")
+        if len(parts) >= 3 and len(parts[-2]) in (2, 3):
+            x_opts.extend(
+                [f"-metadata:s:s:{srt_index}", f"language={parts[-2]}"]
+            )
+        input_cursor += 1
+    if parsed.poster:
+        x_in.extend(["-i", parsed.poster])
+        x_opts.extend(
+            ["-map", f"{input_cursor}:v:0", "-disposition:v:1", "attached_pic"]
+        )
+        input_cursor += 1
+    return x_in, x_opts
 
 
 def main():
@@ -2579,7 +2619,12 @@ def main():
                 aud_opts = mt.merge_af(
                     ["-map", a_sel or "0:a:0?", "-mo_audio", audio], af_chain
                 )
-            codec_opts = ["-c:v", cvc, "-mo_layout", str(layout)] + kf_opts
+            codec_opts = ["-c:v", cvc, "-mo_layout", str(layout), "-mo_block", str(mo_block or detect_moflex_block_size(inp) or 4096)] + kf_opts
+            if getattr(parsed, "super_moflex", False) or fmt in ("smoflex3d", "super_moflex3d"):
+                codec_opts.extend(["-super_moflex", "1"])
+                x_in, x_opts = super_moflex_opts(parsed, 2 if dual_file else 1)
+                in_args += x_in
+                aud_opts += x_opts
         cmd = (
             [FFENC, "-nostdin", "-y"]
             + in_args
@@ -3078,41 +3123,9 @@ def main():
             enc_opts.extend(["-mo_block", str(block)])
             if has_super:
                 enc_opts.extend(["-super_moflex", "1"])
-                if parsed.lang:
-                    enc_opts.extend(["-metadata:s:a:0", f"language={parsed.lang}"])
-                input_cursor = 1
-                langs2 = [x.strip() for x in parsed.lang2.split(",")] if parsed.lang2 else []
-                for a_index, a_path in enumerate(parsed.audio2[:7], start=1):
-                    extra_inputs.extend(["-i", a_path])
-                    enc_opts.extend(
-                        ["-map", f"{input_cursor}:a:0", f"-c:a:{a_index}", "pcm_s16le"]
-                    )
-                    if a_index <= len(langs2) and langs2[a_index - 1]:
-                        enc_opts.extend(
-                            [f"-metadata:s:a:{a_index}", f"language={langs2[a_index - 1]}"]
-                        )
-                    input_cursor += 1
-                for srt_index, srt_path in enumerate(parsed.srt):
-                    extra_inputs.extend(["-i", srt_path])
-                    sub_codec = "ass" if srt_path.lower().endswith((".ass", ".ssa")) else "subrip"
-                    enc_opts.extend(["-map", f"{input_cursor}:s:0", f"-c:s:{srt_index}", sub_codec])
-                    parts = os.path.basename(srt_path).split(".")
-                    if len(parts) >= 3 and len(parts[-2]) in (2, 3):
-                        enc_opts.extend(
-                            [f"-metadata:s:s:{srt_index}", f"language={parts[-2]}"]
-                        )
-                    input_cursor += 1
-                if parsed.poster:
-                    extra_inputs.extend(["-i", parsed.poster])
-                    enc_opts.extend(
-                        [
-                            "-map",
-                            f"{input_cursor}:v:0",
-                            "-disposition:v:1",
-                            "attached_pic",
-                        ]
-                    )
-                    input_cursor += 1
+                x_in, x_opts = super_moflex_opts(parsed, 1)
+                extra_inputs.extend(x_in)
+                enc_opts.extend(x_opts)
     elif fmt == "vx":
         # Same audio codec as .mods codebook/SX (VXDS AFrame == SX bitstream);
         # -an skips it entirely, otherwise it's the muxer's default -c:a.
@@ -3621,6 +3634,21 @@ def main():
             out_fps = output_fps(inp, fmt, fps_ovr)
             plan = plan_chunks(inp, jobs, out_fps, lo, hi, unit or chunk_unit)
             if plan:
+                topos_aud_opts = None
+                if fmt in TOPOS_FORMATS and audio != "none":
+                    raw_aud = enc_opts[vopt_end:]
+                    topos_aud_opts = []
+                    idx = 0
+                    while idx < len(raw_aud):
+                        if (
+                            raw_aud[idx] == "-map"
+                            and idx + 1 < len(raw_aud)
+                            and raw_aud[idx + 1] in ("0:v", "0:v:0")
+                        ):
+                            idx += 2
+                            continue
+                        topos_aud_opts.append(raw_aud[idx])
+                        idx += 1
                 chunk_list = chunked_video(
                     [inp],
                     vf,
@@ -3631,11 +3659,7 @@ def main():
                     out_ext,
                     jobs,
                     ["-mo_audio", "none"] if fmt in ("mo", "mods") else [],
-                    (
-                        enc_opts[vopt_end:]
-                        if fmt in TOPOS_FORMATS and audio != "none"
-                        else None
-                    ),
+                    topos_aud_opts,
                 )
         if chunk_list and fmt in TOPOS_FORMATS:
             join_chunks_copy(chunk_list, container, run_cmd) or sys.exit(1)
