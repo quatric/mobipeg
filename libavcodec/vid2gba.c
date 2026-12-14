@@ -29,9 +29,10 @@
  * record with bit 1 set starts a group of pictures and carries the 256 entry
  * RGB555 palette. The packet is exactly one record.
  *
- * Audio: IMA ADPCM in blocks of 2048 samples. Each block starts with a
- * 4 byte state (predictor, step index) that is not itself a sample, so the
- * ordinary IMA WAV decoder, which emits it, cannot be used.
+ * Audio: IMA ADPCM in independent blocks, 2048 samples in vid2gba and one
+ * VBlank's worth on the VMKFS carts (the block size is block_align). Each
+ * block starts with a 4 byte state (predictor, step index) that is not itself
+ * a sample, so the ordinary IMA WAV decoder, which emits it, cannot be used.
  */
 
 #include "libavutil/intreadwrite.h"
@@ -181,6 +182,12 @@ static av_cold int v2g_audio_init(AVCodecContext *avctx)
 {
     if (avctx->ch_layout.nb_channels != 1)
         return AVERROR_INVALIDDATA;
+    /* a block is the 4 byte state and its nibbles; 1028 bytes (2048 samples)
+     * in vid2gba, 4 + samples per VBlank / 2 on the VMKFS carts */
+    if (!avctx->block_align)
+        avctx->block_align = V2G_AUDIO_BLOCK_BYTES;
+    if (avctx->block_align < 8 || avctx->block_align > 4 + 65535)
+        return AVERROR_INVALIDDATA;
     avctx->sample_fmt = AV_SAMPLE_FMT_S16;
     return 0;
 }
@@ -188,27 +195,29 @@ static av_cold int v2g_audio_init(AVCodecContext *avctx)
 static int v2g_audio_decode(AVCodecContext *avctx, AVFrame *frame,
                             int *got_frame, AVPacket *pkt)
 {
-    const int blocks = pkt->size / V2G_AUDIO_BLOCK_BYTES;
+    const int block_bytes   = avctx->block_align;
+    const int block_samples = (block_bytes - 4) * 2;
+    const int blocks        = pkt->size / block_bytes;
     int16_t *out;
     int ret;
 
-    if (!blocks || pkt->size % V2G_AUDIO_BLOCK_BYTES)
+    if (!blocks || pkt->size % block_bytes)
         return AVERROR_INVALIDDATA;
     for (int i = 0; i < blocks; i++)
-        if (pkt->data[i * V2G_AUDIO_BLOCK_BYTES + 2] > 88)
+        if (pkt->data[i * block_bytes + 2] > 88)
             return AVERROR_INVALIDDATA;
 
-    frame->nb_samples = blocks * V2G_AUDIO_BLOCK_SAMPLES;
+    frame->nb_samples = blocks * block_samples;
     if ((ret = ff_get_buffer(avctx, frame, 0)) < 0)
         return ret;
     out = (int16_t *)frame->data[0];
 
     for (int i = 0; i < blocks; i++) {
-        const uint8_t *blk = pkt->data + i * V2G_AUDIO_BLOCK_BYTES;
+        const uint8_t *blk = pkt->data + i * block_bytes;
         int pred  = (int16_t)AV_RL16(blk);
         int index = blk[2];
 
-        for (int j = 0; j < V2G_AUDIO_BLOCK_SAMPLES; j++) {
+        for (int j = 0; j < block_samples; j++) {
             int nib  = (blk[4 + j / 2] >> (4 * (j & 1))) & 15;
             int step = v2g_steps[index];
             int diff = step >> 3;
@@ -243,7 +252,7 @@ const FFCodec ff_vid2gba_decoder = {
 
 const FFCodec ff_vid2gba_audio_decoder = {
     .p.name         = "vid2gba_audio",
-    CODEC_LONG_NAME("vid2gba cartridge IMA ADPCM audio"),
+    CODEC_LONG_NAME("vid2gba / VMKFS cartridge IMA ADPCM audio"),
     .p.type         = AVMEDIA_TYPE_AUDIO,
     .p.id           = AV_CODEC_ID_VID2GBA_AUDIO,
     .init           = v2g_audio_init,
