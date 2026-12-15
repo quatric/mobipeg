@@ -9,6 +9,9 @@ writes many other console and handheld audio and video formats.
 repo's own `encode.py` and ffmpeg, compiled to WebAssembly from the latest
 commit. Its Play tab plays any supported file right in the page. Files stay on
 your computer.
+The page reports script errors and failed workers to Sentry (`web/site/sentry.js`):
+never your files, no personal data, nothing when your browser sends Do Not Track
+or Global Privacy Control, and it is skipped by browsers too old for it.
 
 ## Formats
 
