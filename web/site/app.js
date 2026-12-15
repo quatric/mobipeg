@@ -421,6 +421,9 @@ function start() {
   tool?.terminate();
   worker = new Worker("worker.js" + V);
   tool = new Worker("tool.js" + V);
+  // A worker that dies for a reason of its own (not a conversion error, which it reports itself) is worth knowing about.
+  for (const [name, w] of [["worker", worker], ["tool", tool]])
+    w.addEventListener("error", (e) => { try { window.Sentry?.captureMessage(`${name} failed: ${e.message || "unknown"}`, "error"); } catch {} });
   const chan = new MessageChannel();
   const ctrl = new SharedArrayBuffer(16), chunk = new SharedArrayBuffer(CHUNK);
   tool.postMessage({ type: "init", port: chan.port2, ctrl, chunk }, [chan.port2]);
