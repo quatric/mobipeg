@@ -1158,7 +1158,12 @@ jobs:
           if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
             tar -xzf mobipeg-*.tar.gz
           else
-            unzip mobipeg-*.zip
+            # The Windows runner image no longer ships unzip.
+            if command -v unzip >/dev/null 2>&1; then
+              unzip mobipeg-*.zip
+            else
+              python -m zipfile -e mobipeg-*.zip .
+            fi
           fi
 
       - name: Init VidInjector submodules
