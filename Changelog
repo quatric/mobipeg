@@ -1,6 +1,16 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version 5.0:
+- Decoders for the MobiClip clips of the Symbian, Windows Mobile and Palm OS players: `wxs1`, `vxs1`, `vid2` and `vid3` (the MOR3 ringtones), with their `mus1` and `mus2` audio; portrait clips carry their display rotation
+- MobiClip HD (`MOHD`, VX2) video from the AVI files of the PC DirectShow codec, and the PC and phone variant of `.mods`
+- MOC1 clips are recognised as encrypted and say so, `gvi3` clips are read as Em-Flash movies, a MOC5 clip that starts with its signature is recognised, and the README notes that MOC5 is also used on Brother embroidery and sewing machines
+- Game Boy Advance readers (decode only): ActImagine Mobiclip v1, vid2gba, the VMKFS tools (gba-video-maker, GBAVideoGenerator), GbaVideo, M3 Movie Player (.gbm, .gbs) and the iQue AV Centre ROM
+- Faster MobiClip encoding for the DS, 3DS and Wii, audio included, with byte-for-byte the same output: FastAudio encodes the channels of a frame in parallel; the SX (`vx_audio`) candidate search and the audio inner loops are vectorised (SSE4.2 on x86-64, NEON on AArch64); the DS muxer no longer moves PCM around and packs IMA ADPCM and the vector-quantiser lookup with vectors; x264's MobiClip kernels (transforms, quantiser, interpolation, scan, rate costs) run on NEON and, new, on SSE2
+- Merged FFmpeg master (2026-12-14)
+- README: the video formats and audio codecs are in alphabetical order
+- Fixed the Linux and legacy Mac builds (the M3 reader used strnlen, which the build's POSIX level does not declare) and the Windows GUI builds (the runner no longer has unzip)
+
 version 4.8:
 - Encoders and cartridge muxers for the GBA Video families: Caimans 2.2 (`caimans22` format with --rom: vector-quantised video and the player's IMA ADPCM audio, replacing the movie of a Caimans 2.2 cartridge in place) and VX++ (`gba_vx` format with --rom and --resource: rewrites one movie of a retail cartridge in place)
 - FVDS (First Hunt) encoder and muxer (`fvds` format) for the Metroid Prime Hunters: First Hunt demo's .fv movies
