@@ -1,3 +1,19 @@
+/* Rodin NTLG Pro (same files and stack as discross.net). */
+@font-face {
+  font-display: swap;
+  font-family: 'rodin';
+  src: url('RodinNTLGPro-DB-Extended.woff2') format('woff2'),
+       url('RodinNTLGPro-DB-Extended.woff') format('woff');
+  font-weight: 400;
+}
+@font-face {
+  font-display: swap;
+  font-family: 'rodin';
+  src: url('RodinNTLGPro-B-Extended.woff2') format('woff2'),
+       url('RodinNTLGPro-B-Extended.woff') format('woff');
+  font-weight: 700;
+}
+
 /* Light by default, dark when the OS asks or the toggle says so.
    Colours follow the desktop GUI: accent #2f7fd8, console #1e1e1e/#cccccc. */
 :root {
@@ -55,7 +71,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font: 13px/1.45 'rodin', -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 a { color: var(--accent); }
 .muted { color: var(--muted); }
