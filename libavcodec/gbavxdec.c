@@ -48,6 +48,7 @@ typedef struct GBAVXContext {
     int next_frame;
     int valid_bits;
     int vxpp;
+    int intra_next;             /* the next frame follows a new quantizer */
     const uint8_t *vxpp_vlc;
     const uint8_t *vxpp_value;
     const uint8_t *vxpp_run;
@@ -153,6 +154,7 @@ static int load_segment(AVCodecContext *avctx, GBAVXContext *s)
         goto fail;
     s->cur         = 0;
     s->next_frame  = 0;
+    s->intra_next  = 0;
     s->segment_pts = s->packet->pts;
     return 0;
 
@@ -258,14 +260,33 @@ static int gbavx_receive_frame(AVCodecContext *avctx, AVFrame *frame)
     if (s->segment_pts != AV_NOPTS_VALUE)
         frame->pts = s->segment_pts + s->next_frame;
     frame->duration  = 1;
-    frame->pict_type = s->next_frame ? AV_PICTURE_TYPE_P : AV_PICTURE_TYPE_I;
-    if (!s->next_frame)
-        frame->flags |= AV_FRAME_FLAG_KEY;
+    if (!s->next_frame || s->intra_next) {
+        frame->pict_type = AV_PICTURE_TYPE_I;
+        frame->flags    |= AV_FRAME_FLAG_KEY;
+    } else {
+        frame->pict_type = AV_PICTURE_TYPE_P;
+    }
+    s->intra_next = 0;
 
     s->cur = (s->cur + 1) % 4;
     s->next_frame++;
-    if (s->vxpp && s->next_frame < s->nb_frames)
-        skip_bits1(&s->gb); /* inter-frame marker */
+    if (s->vxpp && s->next_frame < s->nb_frames) {
+        /* Each frame is followed by an Exp-Golomb value: 0, the single bit 1,
+         * for a predicted frame, or a new quantizer, in the form a segment
+         * opens with, for an intra frame (a cut inside the segment). Skipping
+         * one bit read the first zero of such a quantizer as the marker and
+         * lost the rest of the segment: Shark Tale Rev 6 has two, at frames
+         * 32893 and 34241, which dropped about 560 frames. */
+        int quantizer = get_ue_golomb_long(&s->gb);
+
+        if (quantizer) {
+            if (ff_vx_calc_qtab(quantizer, s->qtab) < 0) {
+                discard_segment(s);
+                return AVERROR_INVALIDDATA;
+            }
+            s->intra_next = 1;
+        }
+    }
     if (s->next_frame == s->nb_frames) {
         if (get_bits_count(&s->gb) != s->valid_bits &&
             consume_tail_padding(s) < 0) {
