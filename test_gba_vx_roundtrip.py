@@ -125,6 +125,15 @@ class GbaVxRoundTrip(unittest.TestCase):
                  "-f", "null", "-"])
         self.assertEqual(p.stderr, "")
 
+    def test_cartridge_video_decodes_without_errors(self):
+        """A VX++ seek segment can change quantizer between frames (Shark Tale
+        Rev 6 does, twice): the marker after the frame is then a quantizer, not
+        a lone 1 bit. Reading it as one bit dropped the rest of the segment,
+        about 560 frames."""
+        p = run(["-resource", str(RESOURCE), "-i", ROM, "-map", "0:v:0",
+                 "-f", "null", "-"])
+        self.assertEqual(p.stderr, "")
+
     def test_segments_and_seeking(self):
         out = self.path("seg.gba")
         self.encode(out, "-quantizer", "24", "-segment", "7",
