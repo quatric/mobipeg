@@ -112,8 +112,9 @@ static av_cold int ads_enc_init(AVCodecContext *avctx)
 
     if (s->mode == 5) {
         av_log(avctx, AV_LOG_ERROR,
-               "mode 5 stores two chroma samples for a three-row block, which "
-               "the decoder reads past the end of; pick another mode\n");
+               "mode 5 stores two chroma samples for a three-row block, and "
+               "which rows share one is only inferred in the decoder; pick "
+               "another mode\n");
         return AVERROR(EINVAL);
     }
 

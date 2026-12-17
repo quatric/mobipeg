@@ -150,6 +150,15 @@ static const uint8_t block_dims[8][2] = {
  * block rather than three. */
 static const uint8_t chroma_dims[8] = { 1, 4, 1, 3, 1, 2, 1, 2 };
 
+/* Mode 5 is the one mode with fewer chroma samples than block rows: two for a
+ * 3x3 block. Which rows share a sample is not in the notes on the routine, so
+ * this is read off the output. Indexing by row, as the other modes do, reads
+ * the next entry's chroma for the last row (and past the Cb region for entry
+ * 255) and stripes every third row. Of the layouts that keep both samples,
+ * rows 0 and 1 sharing the first lines chroma jumps up with luma edges best on
+ * every mode 5 movie tried (Cartoon Network, Nicktoons, Proud Family, TMNT). */
+static const uint8_t mode5_chroma_row[3] = { 0, 0, 1 };
+
 /**
  * Block geometry comes from the mode nibble in the chunk header; the grid is
  * always 60 blocks wide, so the height follows from the index plane's size.
@@ -288,7 +297,8 @@ static void expand_frame(ADSVideoContext *s, const uint8_t *idx)
             for (int j = 0; j < bh; j++) {
                 int row = (by * bh + j) * width + bx * bw;
                 int c   = (by * bh + j) * s->grid_w + bx;
-                int k   = e * cr + (cr == 1 ? 0 : j);
+                int k   = e * cr + (cr == 1  ? 0 :
+                                    cr < bh ? mode5_chroma_row[j] : j);
 
                 for (int i = 0; i < bw; i++)
                     s->luma[row + i] = l[j * bw + i];
