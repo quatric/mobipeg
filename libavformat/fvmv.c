@@ -41,8 +41,11 @@ typedef struct FVMVContext {
     AVPacket *audio_pkt;
 } FVMVContext;
 
+/* With whole set, rom is the entire file and the stream must end inside it.
+ * The probe only sees the first few MB, and a movie runs for 16 MB, so it
+ * checks the header alone. */
 static int parse_stream(FVMVStream *st, const uint8_t *rom, int64_t size,
-                        int64_t off)
+                        int64_t off, int whole)
 {
     if (off < 0 || off + FVMV_HEADER_SIZE > size ||
         memcmp(rom + off, "FVMV", 4))
@@ -57,7 +60,7 @@ static int parse_stream(FVMVStream *st, const uint8_t *rom, int64_t size,
     st->end    = st->first + st->size;
     return st->frames > 0 && st->frames < 100000 &&
            st->width == 240 && st->height == 160 &&
-           st->size >= 16 && st->end <= size;
+           st->size >= 16 && (!whole || st->end <= size);
 }
 
 static int fvmv_probe(const AVProbeData *p)
@@ -66,7 +69,7 @@ static int fvmv_probe(const AVProbeData *p)
         return 0;
     for (int i = 0; i + FVMV_HEADER_SIZE <= p->buf_size; i += 4) {
         FVMVStream st;
-        if (parse_stream(&st, p->buf, p->buf_size, i))
+        if (parse_stream(&st, p->buf, p->buf_size, i, 0))
             return AVPROBE_SCORE_MAX;
     }
     return 0;
@@ -92,7 +95,7 @@ static int fvmv_read_header(AVFormatContext *avctx)
 
     for (int64_t off = 0; off + FVMV_HEADER_SIZE <= size; off += 4) {
         FVMVStream st;
-        if (!parse_stream(&st, rom, size, off))
+        if (!parse_stream(&st, rom, size, off, 1))
             continue;
         av_log(avctx, AV_LOG_VERBOSE,
                "[%d] FVMV at 0x%"PRIx64", %u frames, %ux%u\n",
