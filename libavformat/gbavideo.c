@@ -102,6 +102,23 @@ static int64_t skip_name(AVIOContext *pb, int64_t pos)
     return pos + ((len + 4) & ~3);
 }
 
+/* Whether a chunk header sits at pos: a frame count the movie can hold, both
+ * blob sizes non-zero, and the whole chunk inside the resource. */
+static int chunk_header_ok(AVIOContext *pb, int64_t pos, int64_t end,
+                           unsigned total_frames)
+{
+    uint32_t a, b;
+
+    if (pos + 8 > end)
+        return 0;
+    avio_seek(pb, pos, SEEK_SET);
+    a = avio_rl32(pb);
+    b = avio_rl32(pb);
+    return (a >> 16) && (!total_frames || (a >> 16) <= total_frames) &&
+           (b & 0x1FFF) && (b >> 13) &&
+           pos + 8 + (int64_t)(b & 0x1FFF) * 4 + (int64_t)(b >> 13) * 4 <= end;
+}
+
 static int gbavideo_probe(const AVProbeData *p)
 {
     uint32_t total, count;
@@ -181,9 +198,17 @@ static int parse_video_resource(AVFormatContext *avctx, int64_t off,
                 return AVERROR_INVALIDDATA;
         }
     } else {
-        /* A movie with no chapters carries no title either: the chunks start
-         * straight after the three header words. */
+        /* The Hydrogen carts' movies with no chapters carry no title either,
+         * so the chunks start straight after the three header words. The ADS
+         * carts' jingle and logo have no chapters but do have a title (the
+         * logo's is empty), so when no chunk header sits there, try after one. */
         pos = off + 12;
+        if (!chunk_header_ok(pb, pos, off + nbytes - 4, (w0 >> 8) & 0xFFFF)) {
+            int64_t titled = skip_name(pb, pos);
+
+            if (chunk_header_ok(pb, titled, off + nbytes - 4, (w0 >> 8) & 0xFFFF))
+                pos = titled;
+        }
     }
 
     s->chunk_pos = (pos + 3) & ~3;
