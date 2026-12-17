@@ -117,6 +117,14 @@ class GbaVxRoundTrip(unittest.TestCase):
         self.assertLess(last - first, 8 << 20)
         run(["-resource", str(RESOURCE), "-i", out, "-map", "0:a:0", "-f", "null", "-"])
 
+    def test_cartridge_audio_decodes_without_errors(self):
+        """Retail cartridges (Shrek 2 Rev 5 and Rev 6) end the audio region in
+        240 to 480 zero bytes. The demuxer once handed them to the decoder as
+        AFrames, which rejected the last packet."""
+        p = run(["-resource", str(RESOURCE), "-i", ROM, "-map", "0:a:0",
+                 "-f", "null", "-"])
+        self.assertEqual(p.stderr, "")
+
     def test_segments_and_seeking(self):
         out = self.path("seg.gba")
         self.encode(out, "-quantizer", "24", "-segment", "7",

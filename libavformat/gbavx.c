@@ -116,6 +116,31 @@ static int aframe_size(uint32_t word2)
     return 4 + 2 * pulse_data_len[(word2 >> 12) & 3];
 }
 
+/* Whether [pos, end) is all zero, which is the padding that closes the audio
+ * region. The 4 bytes at pos were just read, so the read position is left
+ * pos + 4 on return, where the caller expects it. Padding is a few hundred
+ * bytes, so a longer run is treated as data. */
+static int tail_is_zero(AVIOContext *pb, int64_t pos, int64_t end)
+{
+    uint8_t buf[256];
+    int64_t left = end - (pos + 4);
+    int ret = 1;
+
+    if (left > 65536)
+        return 0;
+    while (left > 0 && ret) {
+        int n = FFMIN(left, sizeof(buf));
+
+        if (avio_read(pb, buf, n) != n)
+            ret = 0;
+        for (int i = 0; ret && i < n; i++)
+            ret = !buf[i];
+        left -= n;
+    }
+    avio_seek(pb, pos + 4, SEEK_SET);
+    return ret;
+}
+
 /* Count complete AFrames in [start, end). Seek-table boundaries must tile
  * exactly; unlike the end of the whole audio region they carry no zero pad. */
 static int count_aframes(AVIOContext *pb, int64_t start, int64_t end,
@@ -508,15 +533,23 @@ static int gbavx_read_packet(AVFormatContext *avctx, AVPacket *pkt)
     /* Walk whole AFrames so a packet never splits one. */
     avio_seek(pb, pos, SEEK_SET);
     while (nb_aframes < AFRAMES_PER_PACKET) {
-        uint16_t word1;
+        uint16_t word1, word2;
         int size;
 
         if (pos + 4 > s->audio_end)
             break;
         word1 = avio_rl16(pb);
+        word2 = avio_rl16(pb);
+        /* The audio region ends in zero padding (240 to 480 bytes on the
+         * retail Shrek 2 cartridges). It would parse as 20-byte AFrames that
+         * the decoder rejects, so the region ends where the padding starts. */
+        if (!word1 && !word2 && tail_is_zero(pb, pos, s->audio_end)) {
+            s->audio_end = pos;
+            break;
+        }
         if (!nb_aframes)
             packet_is_key = ((word1 >> 9) & 0x7f) == 0x7f;
-        size = aframe_size(avio_rl16(pb));
+        size = aframe_size(word2);
         if (pos + size > s->audio_end)
             break;
         avio_skip(pb, size - 4);
