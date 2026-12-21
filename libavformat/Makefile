@@ -432,7 +432,7 @@ OBJS-$(CONFIG_MOBIMUS_DEMUXER)           += mobimus.o
 OBJS-$(CONFIG_F5VID_DEMUXER)              += f5vid.o
 OBJS-$(CONFIG_F5VID_MUXER)                += f5vid.o
 OBJS-$(CONFIG_MODS_DEMUXER)              += mods.o
-OBJS-$(CONFIG_MODS_MUXER)                += modsenc.o
+OBJS-$(CONFIG_MODS_MUXER)                += modsenc.o moenc.o
 OBJS-$(CONFIG_MIVF_DEMUXER)              += mivfdec.o
 OBJS-$(CONFIG_MIVF_MUXER)                += mivfenc.o
 OBJS-$(CONFIG_GBAVIDEO_DEMUXER)          += gbavideo.o
@@ -463,7 +463,7 @@ OBJS-$(CONFIG_HVQM4_DEMUXER)             += hvqm4.o
 OBJS-$(CONFIG_HVQM4_MUXER)               += hvqm4enc.o
 OBJS-$(CONFIG_RVID_MUXER)                += rvidenc.o
 OBJS-$(CONFIG_MOFLEX_DEMUXER)            += moflex.o subtitles.o
-OBJS-$(CONFIG_MOFLEX_MUXER)              += moflexenc.o
+OBJS-$(CONFIG_MOFLEX_MUXER)              += moflexenc.o moenc.o
 OBJS-$(CONFIG_MOV_DEMUXER)               += mov.o mov_chan.o mov_esds.o \
                                             qtpalette.o replaygain.o dovi_isom.o \
                                             dvdclut.o

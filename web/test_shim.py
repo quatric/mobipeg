@@ -25,9 +25,10 @@ class _Bytes:
         return self.b
 
 
-def run_tool(argv, data, cap_out, cap_err, cwd=None):
+def run_tool(argv, data, cap_out, cap_err, cwd=None, env=None):
     argv = [os.path.join(BIN, os.path.basename(argv[0]))] + list(argv[1:])
     p = REAL_POPEN(argv, stdin=subprocess.PIPE, cwd=cwd,
+                   env={**os.environ, **json.loads(env or "{}")},
                    stdout=subprocess.PIPE if cap_out else None,
                    stderr=subprocess.PIPE if cap_err else None)
     out, err = p.communicate(data or b"")
