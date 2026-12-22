@@ -163,7 +163,7 @@ static int gbamobi_audio_decode(AVCodecContext *avctx, AVFrame *frame,
         return pkt->size;
 
     /* 4 values per input byte at most, whichever codec */
-    av_fast_malloc(&s->buf, &s->buf_size, pkt->size * 4 + 64);
+    av_fast_malloc(&s->buf, &s->buf_size, (size_t)pkt->size * 4 + 64);
     if (!s->buf)
         return AVERROR(ENOMEM);
     ret = ff_gbamobi_audio_frame(ch, s->codec, pkt->data, pkt->size, s->buf,

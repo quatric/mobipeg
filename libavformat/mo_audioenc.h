@@ -125,10 +125,13 @@ static int mobi_aenc_append(MobiAudioEnc *a, const int16_t *inter, int nb_per_ch
                     (size_t)a->nsamp * a->channels * sizeof(int16_t));
         a->pos = 0;
     }
-    int need = a->pos + a->nsamp + nb_per_ch;
+    int64_t need = (int64_t)a->pos + a->nsamp + nb_per_ch;
     if (need > a->cap) {
-        int ncap = a->cap ? a->cap * 2 : 4096;
+        int64_t ncap = a->cap ? (int64_t)a->cap * 2 : 4096;
+        if (need > INT_MAX / 2)
+            return AVERROR(ENOMEM);
         while (ncap < need) ncap *= 2;
+        ncap = FFMIN(ncap, INT_MAX / 2);
         int16_t *nb = av_realloc(a->buf, (size_t)ncap * a->channels * sizeof(int16_t));
         if (!nb) return AVERROR(ENOMEM);
         a->buf = nb; a->cap = ncap;
