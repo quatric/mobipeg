@@ -225,11 +225,12 @@ OBJS-$(CONFIG_DNXHD_DEMUXER)             += dnxhddec.o rawdec.o
 OBJS-$(CONFIG_DNXHD_MUXER)               += rawenc.o
 OBJS-$(CONFIG_DPG_DEMUXER)               += dpg.o
 OBJS-$(CONFIG_DPG_MUXER)                 += dpgenc.o
-OBJS-$(CONFIG_DSF_DEMUXER)               += dsfdec.o
+OBJS-$(CONFIG_DRA_DEMUXER)               += dradec.o rawdec.o
 OBJS-$(CONFIG_DSICIN_DEMUXER)            += dsicin.o
 OBJS-$(CONFIG_DSP_DEMUXER)               += dsp.o dsp_adpcm.o
 OBJS-$(CONFIG_DSP_MUXER)                 += dspenc.o dsp_adpcm.o
-OBJS-$(CONFIG_DSS_DEMUXER)               += dss.o
+OBJS-$(CONFIG_DSS_DEMUXER)               += dss.o ds2crypto.o dss_metadata.o
+OBJS-$(CONFIG_DS2_DEMUXER)               += ds2.o ds2crypto.o dss_metadata.o
 OBJS-$(CONFIG_DTSHD_DEMUXER)             += dtshddec.o
 OBJS-$(CONFIG_DTS_DEMUXER)               += dtsdec.o rawdec.o
 OBJS-$(CONFIG_DTS_MUXER)                 += rawenc.o
@@ -615,11 +616,12 @@ OBJS-$(CONFIG_RTP_MUXER)                 += rtp.o         \
                                             rtpenc_vp8.o  \
                                             rtpenc_vp9.o                \
                                             rtpenc_xiph.o
-OBJS-$(CONFIG_RTSP_DEMUXER)              += rtsp.o rtspdec.o httpauth.o
-OBJS-$(CONFIG_RTSP_MUXER)                += rtsp.o rtspenc.o httpauth.o
+OBJS-$(CONFIG_RTSP_DEMUXER)              += rtsp.o rtspdec.o
+OBJS-$(CONFIG_RTSP_MUXER)                += rtsp.o rtspenc.o
 OBJS-$(CONFIG_RWAV_DEMUXER)              += rwav.o dsp_adpcm.o
 OBJS-$(CONFIG_RWAV_MUXER)                += rwavenc.o dsp_adpcm.o
 OBJS-$(CONFIG_S337M_DEMUXER)             += s337m.o spdif.o
+OBJS-$(CONFIG_SACD_DEMUXER)              += sacddec.o
 OBJS-$(CONFIG_SADL_DEMUXER)              += sadl.o
 OBJS-$(CONFIG_SAMI_DEMUXER)              += samidec.o subtitles.o
 OBJS-$(CONFIG_SAP_DEMUXER)               += sapdec.o
@@ -837,6 +839,7 @@ SHLIBOBJS-$(CONFIG_MP3_MUXER)            += mpegaudiotabs.o
 SHLIBOBJS-$(CONFIG_MXF_MUXER)            += rangecoder_dec.o
 SHLIBOBJS-$(CONFIG_NUT_MUXER)            += mpegaudiotabs.o
 SHLIBOBJS-$(CONFIG_KWZ_MUXER)            += jpegtables.o
+SHLIBOBJS-$(CONFIG_OGG_MUXER)            += opus_frame_duration_tab.o
 SHLIBOBJS-$(CONFIG_RTPDEC)               += jpegtables.o
 SHLIBOBJS-$(CONFIG_RTP_MUXER)            += jpegtables.o \
                                             mpeg4audio_sample_rates.o

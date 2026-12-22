@@ -69,6 +69,7 @@ version 4.1.1:
 - Bink 2 (.bk2): the decoder is built again (needs --enable-version3), so video decodes
 - Bink Audio 2 tracks are detected from the KB2 tag; they were decoded as Bink Audio 1 and came out corrupt
 version 4.1:
+- Rebased onto FFmpeg master (2026-11-22)
 - GUI: Simple / Intermediate / Advanced levels (saved between runs) show only the options that level needs, and the form keeps its size when you switch
 - GUI: Quality profile (Best, High, Quality - the sweet spot, Balanced, Small, in steps of 6 quantizer, plus your own saved profiles) and Encoding speed dropdowns; Scale is available at every level and snaps to multiples of 16 for MobiClip formats
 - GUI: one Output file field, drag and drop of files onto the form, a Queue tab, an Inspect tab, and a progress bar with an ETA and finish time

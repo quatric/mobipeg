@@ -138,6 +138,10 @@ typedef struct X264Context {
     int i_mobi_cq_interval;
     int b_mobi_pktdbg;
     int b_mobi_dbg;
+
+    char *qpfile_path;
+    FFQpFile qpf;   /* the loaded qpfile (frame_count 0: none) */
+    unsigned qpf_frames;  /* input frames seen: the qpfile's frame index */
 } X264Context;
 
 static void X264_log(void *p, int level, const char *fmt, va_list args)
@@ -197,7 +201,8 @@ static int encode_nals(AVCodecContext *ctx, AVPacket *pkt,
         memcpy(p, x4->sei, x4->sei_size);
         p += x4->sei_size;
         size -= x4->sei_size;
-        x4->sei_size = -x4->sei_size;
+        x4->sei_size = 0;
+        av_freep(&x4->sei);
     }
 
     /* x264 guarantees the payloads of the NALs
@@ -1816,6 +1821,7 @@ static const AVOption options[] = {
     { "mobi-cq-interval",   "MobiClip retail CQ policy: keyframe interval in frames (-1=use gop_size)", OFFSET(i_mobi_cq_interval), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, INT_MAX, VE },
     { "mobi_pktdbg",  "MobiClip Packet Debug", OFFSET(b_mobi_pktdbg), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
     { "mobi_dbg",     "MobiClip Debug", OFFSET(b_mobi_dbg), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
+    { "qpfile",       "Read per-frame QP offsets from a file (needs adaptive quantization)", OFFSET(qpfile_path), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, VE },
     { NULL },
 };
 

@@ -1539,6 +1539,20 @@ Default is @code{3}.
 Path to a raw 256x192 16-bit image for the DPG4 thumbnail slot.
 @end table
 
+@section dsf
+DSD Stream File (DSF) muxer.
+
+It accepts a single @code{dsd_lsbf_planar} or @code{dsd_msbf_planar} audio
+stream, in packets of 4096 bytes per channel. Only the last packet may be
+shorter. The output must be seekable. Side surround channels are written as the
+back channels that DSF defines, in the same order.
+
+When converting from another DSD format, the decoder must be asked for DSD
+output:
+@example
+ffmpeg -request_sample_fmt dsd -i input.dff output.dsf
+@end example
+
 @section dsp
 Nintendo DSP-ADPCM muxer, the loose @file{.dsp} stream used across GameCube,
 Wii and 3DS.
