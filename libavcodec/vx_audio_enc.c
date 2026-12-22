@@ -230,21 +230,26 @@ static int vq_nearest_f64(const double cen[VQN][8], const double half_n2[VQN], c
 {
     int bi = 0;
 #if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
-    const float64x2_t t0 = vld1q_f64(t);
-    const float64x2_t t1 = vld1q_f64(t + 2);
-    const float64x2_t t2 = vld1q_f64(t + 4);
-    const float64x2_t t3 = vld1q_f64(t + 6);
+    /* Two entries to a vector and eight at a time, each summed over j in the
+     * order (and with the fused steps) of the scalar loop, so that the choice
+     * is the same bit for bit. */
     double best = 1e30;
-    for (int v = 0; v < VQN; v += 4) {
-        for (int k = 0; k < 4; k++) {
-            const double *c = cen[v + k];
-            float64x2_t a0 = vmulq_f64(t0, vld1q_f64(c));
-            float64x2_t a1 = vmulq_f64(t1, vld1q_f64(c + 2));
-            a0 = vfmaq_f64(a0, t2, vld1q_f64(c + 4));
-            a1 = vfmaq_f64(a1, t3, vld1q_f64(c + 6));
-            double d = half_n2[v + k] - vaddvq_f64(vaddq_f64(a0, a1));
-            if (d < best) { best = d; bi = v + k; }
+    for (int v = 0; v < VQN; v += 8) {
+        float64x2_t dot[4] = { vdupq_n_f64(0), vdupq_n_f64(0), vdupq_n_f64(0), vdupq_n_f64(0) };
+        double d[8];
+        for (int j = 0; j < 8; j += 2) {
+            const float64x2_t tj = vld1q_f64(t + j);
+            for (int p = 0; p < 4; p++) {
+                const float64x2_t c0 = vld1q_f64(cen[v + 2 * p] + j);
+                const float64x2_t c1 = vld1q_f64(cen[v + 2 * p + 1] + j);
+                dot[p] = vfmaq_laneq_f64(dot[p], vtrn1q_f64(c0, c1), tj, 0);
+                dot[p] = vfmaq_laneq_f64(dot[p], vtrn2q_f64(c0, c1), tj, 1);
+            }
         }
+        for (int p = 0; p < 4; p++)
+            vst1q_f64(d + 2 * p, vsubq_f64(vld1q_f64(half_n2 + v + 2 * p), dot[p]));
+        for (int k = 0; k < 8; k++)
+            if (d[k] < best) { best = d[k]; bi = v + k; }
     }
 #else
     double best = 1e30;
@@ -346,22 +351,26 @@ static int vq_nearest(const int16_t cb[VQN][8], const double t[8])
 {
     double best = 1e30; int bi = 0;
 #if ARCH_AARCH64 && HAVE_INTRINSICS_NEON
-    const float64x2_t t0 = vld1q_f64(t);
-    const float64x2_t t1 = vld1q_f64(t + 2);
-    const float64x2_t t2 = vld1q_f64(t + 4);
-    const float64x2_t t3 = vld1q_f64(t + 6);
-    for (int v = 0; v < VQN; v++) {
-        int16x8_t cv = vld1q_s16(cb[v]);
-        int32x4_t c_lo = vmovl_s16(vget_low_s16(cv));
-        int32x4_t c_hi = vmovl_s16(vget_high_s16(cv));
-        float64x2_t e0 = vsubq_f64(t0, vcvtq_f64_s64(vmovl_s32(vget_low_s32(c_lo))));
-        float64x2_t e1 = vsubq_f64(t1, vcvtq_f64_s64(vmovl_high_s32(c_lo)));
-        float64x2_t e2 = vsubq_f64(t2, vcvtq_f64_s64(vmovl_s32(vget_low_s32(c_hi))));
-        float64x2_t e3 = vsubq_f64(t3, vcvtq_f64_s64(vmovl_high_s32(c_hi)));
-        float64x2_t s0 = vfmaq_f64(vmulq_f64(e0, e0), e2, e2);
-        float64x2_t s1 = vfmaq_f64(vmulq_f64(e1, e1), e3, e3);
-        double d = vaddvq_f64(vaddq_f64(s0, s1));
-        if (d < best) { best = d; bi = v; }
+    /* as in vq_nearest_f64() */
+    for (int v = 0; v < VQN; v += 8) {
+        float64x2_t sum[4] = { vdupq_n_f64(0), vdupq_n_f64(0), vdupq_n_f64(0), vdupq_n_f64(0) };
+        double d[8];
+        for (int j = 0; j < 8; j += 2) {
+            const float64x2_t tj = vld1q_f64(t + j);
+            const float64x2_t t0 = vdupq_laneq_f64(tj, 0), t1 = vdupq_laneq_f64(tj, 1);
+            for (int p = 0; p < 4; p++) {
+                const int16_t *r0 = cb[v + 2 * p] + j, *r1 = cb[v + 2 * p + 1] + j;
+                const int64x2_t i0 = { r0[0], r1[0] }, i1 = { r0[1], r1[1] };
+                const float64x2_t e0 = vsubq_f64(t0, vcvtq_f64_s64(i0));
+                const float64x2_t e1 = vsubq_f64(t1, vcvtq_f64_s64(i1));
+                sum[p] = vfmaq_f64(sum[p], e0, e0);
+                sum[p] = vfmaq_f64(sum[p], e1, e1);
+            }
+        }
+        for (int p = 0; p < 4; p++)
+            vst1q_f64(d + 2 * p, sum[p]);
+        for (int k = 0; k < 8; k++)
+            if (d[k] < best) { best = d[k]; bi = v + k; }
     }
 #else
     for (int v = 0; v < VQN; v++) {
@@ -692,15 +701,15 @@ static av_unused void vxa_search_group_c(const VXASearch *q, VXAGroup *g, double
 
 /* The same recursion, four lanes to a vector.  Every operation is the one the
  * scalar code compiles to on this architecture -- 32-bit wrapping integer
- * arithmetic, a 64-bit prediction sum, and the same divide, round and fused
- * multiply-add in double precision -- so the lanes come out bit for bit. */
+ * arithmetic, a 64-bit prediction sum, and the same divide and round in double
+ * precision -- so the lanes come out bit for bit. */
 static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
 {
     int32_t hist[8 + AFRAME_SAMPLES][VXA_LANES];
     int64x2_t err[VXA_LANES / 2];
-    float64x2_t inv_2scale_d[VXA_LANES / 2];
+    float64x2_t scale_d[VXA_LANES / 2];
     int32x4_t scale[VXA_LANES / 4];
-    const float64x2_t three_half_d = vdupq_n_f64(3.5), half_d = vdupq_n_f64(0.5);
+    const float64x2_t seven_d = vdupq_n_f64(7.0), half_d = vdupq_n_f64(0.5);
     const int64_t bound_i = (bound >= (double)INT64_MAX) ? INT64_MAX : (int64_t)floor(bound);
     const int64x2_t bound_v = vdupq_n_s64(bound_i);
     const int32x4_t seven = vdupq_n_s32(7), zero = vdupq_n_s32(0);
@@ -711,12 +720,9 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
             hist[j][l] = q->ch->samples_prev[j];
 
     for (int v = 0; v < VXA_LANES / 4; v++) {
-        float64x2_t s0, s1;
         scale[v] = vld1q_s32(g->scale + 4 * v);
-        s0 = vcvtq_f64_s64(vmovl_s32(vget_low_s32(scale[v])));
-        s1 = vcvtq_f64_s64(vmovl_high_s32(scale[v]));
-        inv_2scale_d[2 * v]     = vdivq_f64(half_d, s0);
-        inv_2scale_d[2 * v + 1] = vdivq_f64(half_d, s1);
+        scale_d[2 * v]     = vcvtq_f64_s64(vmovl_s32(vget_low_s32(scale[v])));
+        scale_d[2 * v + 1] = vcvtq_f64_s64(vmovl_high_s32(scale[v]));
     }
     for (int l = 0; l < VXA_LANES; l += 2) {
         const int64_t e[2] = { l < g->n ? 0 : INT64_MAX, l + 1 < g->n ? 0 : INT64_MAX };
@@ -751,8 +757,9 @@ static void vxa_search_group_neon(const VXASearch *q, VXAGroup *g, double bound)
                 float64x2_t n1 = vcvtq_f64_s64(vmovl_high_s32(num));
                 int32x4_t val;
 
-                n0 = vrndxq_f64(vfmaq_f64(three_half_d, n0, inv_2scale_d[2 * v]));
-                n1 = vrndxq_f64(vfmaq_f64(three_half_d, n1, inv_2scale_d[2 * v + 1]));
+                /* a real divide: a reciprocal misses the exact halves, which then round the other way */
+                n0 = vrndxq_f64(vmulq_f64(vaddq_f64(vdivq_f64(n0, scale_d[2 * v]), seven_d), half_d));
+                n1 = vrndxq_f64(vmulq_f64(vaddq_f64(vdivq_f64(n1, scale_d[2 * v + 1]), seven_d), half_d));
                 val = vcombine_s32(vmovn_s64(vcvtq_s64_f64(n0)), vmovn_s64(vcvtq_s64_f64(n1)));
                 val = vminq_s32(vmaxq_s32(val, zero), seven);
                 vst1q_s32(g->pv[k] + 4 * v, val);
