@@ -718,3 +718,7 @@ see the [FFmpeg developer documentation](https://ffmpeg.org/developer.html).
 
 * Email: [quatricsoftware@gmail.com](mailto:quatricsoftware@gmail.com)
 * Discord: [discord.gg/GDsUqK498S](https://discord.gg/GDsUqK498S)
+
+---
+
+More open-source projects from [quatric software](https://quatricsoftware.com/).
