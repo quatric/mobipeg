@@ -233,10 +233,22 @@ async function run(argv, files, label) {
   for (const u of blobUrls) URL.revokeObjectURL(u);
   blobUrls = [];
   $("#results").hidden = true;
-  const payload = await Promise.all(files.map(async (entry) => {
-    const file = entry.file || entry;
-    return { name: entry.name || file.name, buffer: await file.arrayBuffer() };
-  }));
+  let payload;
+  try {
+    payload = await Promise.all(files.map(async (entry) => {
+      const file = entry.file || entry;
+      return { name: entry.name || file.name, buffer: await file.arrayBuffer() };
+    }));
+  } catch (e) {
+    // The file was moved, changed or deleted after it was chosen, or is too big to read.
+    if (seq !== runSeq) return;
+    busy = false;
+    playRun = false;
+    refreshButtons();
+    status("Could not read the input file; choose it again.", "fail");
+    print(String(e), "err");
+    return;
+  }
   if (!busy || seq !== runSeq || worker !== targetWorker) return;
   targetWorker.postMessage({ type: "run", argv, files: payload }, payload.map((f) => f.buffer));
 }
@@ -423,7 +435,19 @@ function start() {
   tool = new Worker("tool.js" + V);
   // A worker that dies for a reason of its own (not a conversion error, which it reports itself) is worth knowing about.
   for (const [name, w] of [["worker", worker], ["tool", tool]])
-    w.addEventListener("error", (e) => { try { window.Sentry?.captureMessage(`${name} failed: ${e.message || "unknown"}`, "error"); } catch {} });
+    w.addEventListener("error", (e) => {
+      const why = e.message ? `${e.message} (${e.filename}:${e.lineno})` : "its script did not load";
+      try { window.Sentry?.captureMessage(`${name} failed: ${why}`, "error"); } catch {}
+      // With no message, or before "ready", nothing else will ever report back.
+      if (e.message && tables) return;
+      runSeq++;
+      busy = false;
+      playRun = false;
+      tables = null;
+      refreshButtons();
+      status("The converter could not load. Check your connection and reload the page.", "fail");
+      print(`${name}: ${why}`, "err");
+    });
   const chan = new MessageChannel();
   const ctrl = new SharedArrayBuffer(16), chunk = new SharedArrayBuffer(CHUNK);
   tool.postMessage({ type: "init", port: chan.port2, ctrl, chunk }, [chan.port2]);
