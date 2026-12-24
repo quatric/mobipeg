@@ -88,6 +88,9 @@ typedef struct AVIStream {
      * BITMAPINFOHEADER; the encoder's rate control may settle it late */
     int64_t vx_quantizer_offset;
     uint32_t vx_quantizer;
+    /* finds where a MODS frame's video bitstream ends */
+    FFMobiClipSplitter mods_split;
+    int mods_split_warned;
 
     int64_t frames_hdr_strm;
     int64_t audio_strm_length;
@@ -834,6 +837,19 @@ static int avi_write_ds_mobiclip(AVFormatContext *s, AVPacket *pkt)
                 ret = AVERROR(EINVAL);
                 goto end;
             }
+            /* x264 pads its MobiClip output a 16-bit word past the end of the
+             * bitstream. AviToMobiclipDs.exe copies the chunk whole and appends
+             * the audio, while the DS (and the mods demuxer) read the audio from
+             * where the video decoder stops, so cut the frame there. */
+            ret = ff_mobiclip_video_size(&avist->mods_split, par->width, par->height,
+                                         data, size);
+            if (ret >= 2) {
+                size = ret;
+            } else if (!avist->mods_split_warned) {
+                av_log(s, AV_LOG_WARNING, "cannot decode the MODS video to find where "
+                       "its bitstream ends; the frames keep the encoder's padding\n");
+                avist->mods_split_warned = 1;
+            }
         } else if (key && !(data[1] & 0x40)) {
             av_log(s, AV_LOG_ERROR, "the Wii's VXS2 needs -mobiclip 1 -moflex 1\n");
             ret = AVERROR(EINVAL);
@@ -1110,6 +1126,7 @@ static void avi_deinit(AVFormatContext *s)
             av_freep(&avist->indexes.cluster[j]);
         av_freep(&avist->indexes.cluster);
         avist->indexes.ents_allocated = avist->indexes.entry = 0;
+        ff_mobiclip_splitter_free(&avist->mods_split);
     }
 }
 

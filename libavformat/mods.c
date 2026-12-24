@@ -465,6 +465,30 @@ static int mods_sx_video_split(MODSDemuxContext *m, const uint8_t *data, int siz
     return (consumed >= 0 && consumed <= size) ? consumed : -1;
 }
 
+/* Walk the nb_afr SX AFrames at p (one per channel per 128-sample period, the
+ * first nch of them intra, as at a key frame) and return the bytes they take,
+ * or -1 if they are not there: an AFrame is two 16-bit header words, the
+ * second giving how many words of pulse data follow. */
+static int mods_sx_walk_key_aframes(const uint8_t *p, int len, int nb_afr, int nch)
+{
+    static const uint8_t pulse_words[4] = { 8, 5, 4, 3 };
+    int off = 0;
+
+    for (int i = 0; i < nb_afr; i++) {
+        int w1, w2;
+        if (off + 4 > len)
+            return -1;
+        w1 = AV_RL16(p + off);
+        w2 = AV_RL16(p + off + 2);
+        if (i < nch && (w1 >> 9) != 0x7f)   /* prev_frame_offset 0x7f: intra */
+            return -1;
+        off += 4 + 2 * pulse_words[(w2 >> 12) & 3];
+        if (off > len)
+            return -1;
+    }
+    return off;
+}
+
 /* Emit the next audio block buffered from the current chunk, if any. */
 static int mods_emit_audio_block(MODSDemuxContext *m, AVPacket *pkt)
 {
@@ -828,12 +852,26 @@ static int mods_read_packet(AVFormatContext *s, AVPacket *pkt)
                 vfield = mods_sx_video_split(m, pkt->data, size);
                 if (vfield >= 0 && vfield <= (int)size) {
                     audio_start = vfield;
-                    /* Every video keyframe carries a 4-byte SX re-prime word
-                     * before the intra AFrame (retail writes real, non-zero data
-                     * there; our muxer writes zeros). Always skip it on keyframes
-                     * so the first AFrame the decoder sees is the intra one. */
-                    if (is_kf && audio_start + m->key_word <= (int)size)
-                        audio_start += m->key_word;
+                    /* Retail N3 key frames carry a 4-byte SX re-prime word
+                     * (real, non-zero data) before the intra AFrames; N2 files
+                     * have none, and neither do the N3 files of the SDK's
+                     * AviToMobiclipDs.exe 1.0.0.5. Skip what the container
+                     * version says unless the AFrames are not there and are
+                     * found without that skip (or with the other one). */
+                    if (is_kf) {
+                        int skip = m->key_word, alt = m->key_word ? 0 : 4;
+                        const uint8_t *a = pkt->data + audio_start;
+                        int left = (int)size - audio_start;
+                        if ((left < skip ||
+                             mods_sx_walk_key_aframes(a + skip, left - skip, total_afr,
+                                                      m->audio_channels) < 0) &&
+                            left >= alt &&
+                            mods_sx_walk_key_aframes(a + alt, left - alt, total_afr,
+                                                     m->audio_channels) >= 0)
+                            skip = alt;
+                        if (audio_start + skip <= (int)size)
+                            audio_start += skip;
+                    }
                     audio_size = (int)size - audio_start;
                 }
             }

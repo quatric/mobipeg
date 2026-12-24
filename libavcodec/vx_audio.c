@@ -241,6 +241,18 @@ static int decode_aframe(AVCodecContext *avctx, VXAState *s, GetBitContext *gb,
     if (prev_frame_offset != 0x7f && !s->have_prev)
         return AVERROR_INVALIDDATA;
 
+    /* An intra AFrame restarts the channel: libVX's SxUnpack reloads the
+     * initial scale and zeroes the 8-sample synthesis history and the
+     * previous pulses before decoding it, so a stream that restarts its audio
+     * at a video key frame (as AviToDs.exe and AviToMobiclipDs.exe write it)
+     * does not carry the filter state across. */
+    if (prev_frame_offset == 0x7f) {
+        s->have_prev = s->have_prev2 = 0;
+        memset(s->samples_prev, 0, sizeof(s->samples_prev));
+        memset(s->pulses_prev,  0, sizeof(s->pulses_prev));
+        memset(s->pulses_prev2, 0, sizeof(s->pulses_prev2));
+    }
+
     scale = s->have_prev ? s->scale_prev : (int)s->ed.scale_initial;
     if (prev_frame_offset == 0x7f)
         scale = (int)s->ed.scale_initial;

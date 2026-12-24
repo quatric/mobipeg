@@ -18,9 +18,13 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+#include <stdlib.h>
 #include <string.h>
 
+#include "libavcodec/avcodec.h"
 #include "libavcodec/defs.h"
+#include "libavutil/dict.h"
+#include "libavutil/frame.h"
 #include "libavutil/error.h"
 #include "libavutil/mem.h"
 #include "mo.h"
@@ -116,4 +120,51 @@ int ff_extract_mobiclip_payload(const uint8_t *src, int src_size,
     *out_data = out;
     *out_size = out_len;
     return 0;
+}
+
+int ff_mobiclip_video_size(FFMobiClipSplitter *sp, int width, int height,
+                           const uint8_t *data, int size)
+{
+    const AVDictionaryEntry *e;
+    int consumed = -1, ret;
+
+    if (sp->failed)
+        return AVERROR(ENOSYS);
+    if (!sp->dec) {
+        const AVCodec *vc = avcodec_find_decoder(AV_CODEC_ID_MOBICLIP);
+        sp->failed = 1;
+        if (!vc)
+            return AVERROR_DECODER_NOT_FOUND;
+        sp->dec   = avcodec_alloc_context3(vc);
+        sp->frame = av_frame_alloc();
+        sp->pkt   = av_packet_alloc();
+        if (!sp->dec || !sp->frame || !sp->pkt)
+            return AVERROR(ENOMEM);
+        sp->dec->width        = width;
+        sp->dec->height       = height;
+        sp->dec->thread_count = 1;
+        if ((ret = avcodec_open2(sp->dec, vc, NULL)) < 0)
+            return ret;
+        sp->failed = 0;
+    }
+    av_packet_unref(sp->pkt);
+    if ((ret = av_new_packet(sp->pkt, size)) < 0)
+        return ret;
+    memcpy(sp->pkt->data, data, size);
+    if ((ret = avcodec_send_packet(sp->dec, sp->pkt)) < 0)
+        return ret;
+    if ((ret = avcodec_receive_frame(sp->dec, sp->frame)) < 0)
+        return ret;
+    e = av_dict_get(sp->frame->metadata, "mobiclip_consumed_bytes", NULL, 0);
+    if (e)
+        consumed = atoi(e->value);
+    av_frame_unref(sp->frame);
+    return consumed >= 0 && consumed <= size ? consumed : AVERROR_INVALIDDATA;
+}
+
+void ff_mobiclip_splitter_free(FFMobiClipSplitter *sp)
+{
+    avcodec_free_context(&sp->dec);
+    av_frame_free(&sp->frame);
+    av_packet_free(&sp->pkt);
 }

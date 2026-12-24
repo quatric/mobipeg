@@ -38,6 +38,29 @@ The stream format is the same for both codecs; only the bitstream inside differs
   writes the padded length in bits, which both the DLL and the converters accept; the demuxer drops the 4 bytes.
   The key frame flag in the index marks intra frames (for `MODS` it is taken from the frame's first bit, so
   scene-cut intra frames that x264 does not flag as IDR are marked too).
+* **Where the video ends.**  The converters append each frame's audio right after the chunk, and the player reads
+  the audio from where its video decoder stops.  x264's MobiClip output runs one 16-bit word past that point, so
+  the muxer decodes each `MODS` frame and cuts it where the decoder stops; otherwise the audio
+  of the converted `.mods` starts two bytes late.  `vx` frames already end there.
+
+## Audio written by the converters
+
+Both converters encode the PCM track as SX audio (128-sample frames) and restart it at every video key frame: each
+track's first frame there is intra (previous-frame offset 127).  Two details of that output were not handled by
+ffmpeg before:
+
+* An intra frame restarts the channel.  libVX's `SxUnpack` (`sxunpack.o`, hand-written ARM in ITCM) reloads the
+  initial scale and zeroes the synthesis history and the previous pulses before decoding one; the `vx_audio`
+  decoder used to keep them, which left the first frames after each key frame wrong by up to a few thousand.
+* The audio count of a `.vx` record is the number of 128-sample periods of each track, not the number of audio
+  frames: libVX's `NextFrame` multiplies it by the track count.  The `vx` muxer and demuxer used the total, so
+  ffmpeg's stereo `.vx` files held half their audio frames per record as far as libVX is concerned, and the
+  stereo `.vx` files of `AviToDs.exe` decoded at half length.
+* The `MODSN3` key frames of `AviToMobiclipDs.exe` 1.0.0.5 have no 4-byte word before the audio, unlike the
+  retail `N3` files; the `mods` demuxer checks which of the two layouts holds intra audio frames.
+
+With those fixes, the audio ffmpeg decodes from the converters' `.vx` and `.mods` files (mono and stereo) is
+identical, sample for sample, to the PCM the converters write with `-debugsound`.
 
 ## How it was found
 
@@ -70,10 +93,15 @@ Under Wine, with a small test program calling the codec's `DriverProc` directly:
   the AVI it came from.
 * Stream copy between `.vx`/`.mods` and the AVI keeps every video frame.
 
-Wine's `AVIStreamRead` returns nothing when asked for `AVISTREAMREAD_CONVENIENT` (-1) samples, which is how both
-converters read the audio track, so under Wine they crash on any AVI that has audio (including one written by
-`avifil32` itself).  That is a Wine limitation, not one of these files; the tests above used a copy of each
-converter importing a shim that answers that call the way Windows does.
+Wine's `avifil32` falls short of Windows in two ways the converters depend on, whatever wrote the AVI:
+
+* `AVIStreamRead` returns nothing when asked for `AVISTREAMREAD_CONVENIENT` (-1) samples, which is how both
+  converters read the audio track, so they crash on any AVI that has audio.
+* `AVIStreamFindSample(FIND_NEXT | FIND_KEY)` finds no key frame after the first, so the converters write a key
+  frame table with one entry and restart the audio only at frame 0.
+
+The tests above used a copy of each converter importing a shim that answers both calls the way Windows does (the
+second one from the `idx1` key frame flags).
 
 A `.vx` record holds the video bitstream and then its audio frames, with no length for the video part (the player
 finds the audio where the video decoder stops), and the `vx` demuxer hands the whole record to the video decoder.

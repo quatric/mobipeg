@@ -180,9 +180,12 @@ static int vx_read_packet(AVFormatContext *s, AVPacket *pkt)
         ctx->pending_audio_data = av_malloc(ctx->pending_audio_size);
         if (!ctx->pending_audio_data)
             return AVERROR(ENOMEM);
-        AV_WL32(ctx->pending_audio_data, aframes_qty);
+        /* aframes_qty is the number of 128-sample periods of each track (libVX
+         * NextFrame unpacks aframes_qty * tracks AFrames); the decoder takes
+         * the total */
+        AV_WL32(ctx->pending_audio_data, aframes_qty * ctx->channels);
         memcpy(ctx->pending_audio_data + 4, pkt->data, ret);
-        ctx->audio_sample_pos += aframes_qty / ctx->channels * 128;
+        ctx->audio_sample_pos += aframes_qty * 128;
     }
 
     ctx->current_frame++;
