@@ -3,6 +3,7 @@ releases are sorted from youngest to oldest.
 
 version <next>:
 - The intermediate AVI files of the Nintendo DS Video for Windows codecs, VXS1 (the input of AviToDs) and MODS (the input of AviToMobiclipDs), are written and read
+- The SX (`vx_audio`) audio of the .vx and .mods files made by AviToDs and AviToMobiclipDs decodes to the same samples as the converters' own decoder: an intra audio frame now restarts the channel, a .vx record's audio count is read and written per track (stereo .vx files were half length), and .mods key frames without the 4-byte word before their audio are recognised
 
 version 5.0:
 - Decoders for the MobiClip clips of the Symbian, Windows Mobile and Palm OS players: `wxs1`, `vxs1`, `vid2` and `vid3` (the MOR3 ringtones), with their `mus1` and `mus2` audio; portrait clips carry their display rotation

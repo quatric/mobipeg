@@ -129,10 +129,7 @@ typedef struct MODSMuxContext {
      * field on rare frames (found via a step_index=-516 decode failure that
      * only reproduced at specific frame counts, i.e. specific frame
      * content), placing audio a few bytes off and corrupting the stream. */
-    AVCodecContext *venc_split_dec;
-    AVFrame        *venc_split_frame;
-    AVPacket       *venc_split_pkt;
-    int             venc_split_failed; /* 1 => alloc/open failed, don't retry */
+    FFMobiClipSplitter venc_split;
 
     uint32_t max_chunk;     /* largest chunk size written (excl. the 4-byte word) */
 
@@ -231,50 +228,15 @@ static int mods_record_keyframe(MODSMuxContext *m, uint32_t frame_no, uint32_t o
  * stop reading -- the same "mobiclip_consumed_bytes" metadata the demuxer's
  * mods_sx_video_split (mods.c) uses on read. Returns the consumed byte
  * count, or -1 if the decoder is unavailable or decode fails (caller falls
- * back to the RBSP-stop-bit heuristic). Lazily allocates/opens the decoder
- * on first use; venc_split_failed sticks so a broken decoder doesn't get
- * retried every frame. */
+ * back to the RBSP-stop-bit heuristic). The decoder is opened on first use
+ * and not retried if that fails (ff_mobiclip_video_size). */
 static int mods_enc_video_split(AVFormatContext *s, const uint8_t *data, int size)
 {
     MODSMuxContext *m = s->priv_data;
-    AVDictionaryEntry *e;
-    int consumed = -1, ret;
-
-    if (m->venc_split_failed)
-        return -1;
-    if (!m->venc_split_dec) {
-        const AVCodec *vc = avcodec_find_decoder(AV_CODEC_ID_MOBICLIP);
-        if (!vc) { m->venc_split_failed = 1; return -1; }
-        m->venc_split_dec = avcodec_alloc_context3(vc);
-        m->venc_split_frame = av_frame_alloc();
-        m->venc_split_pkt = av_packet_alloc();
-        if (!m->venc_split_dec || !m->venc_split_frame || !m->venc_split_pkt) {
-            m->venc_split_failed = 1;
-            return -1;
-        }
-        m->venc_split_dec->width  = s->streams[m->video_index]->codecpar->width;
-        m->venc_split_dec->height = s->streams[m->video_index]->codecpar->height;
-        m->venc_split_dec->thread_count = 1;
-        if (avcodec_open2(m->venc_split_dec, vc, NULL) < 0) {
-            m->venc_split_failed = 1;
-            return -1;
-        }
-    }
-    av_packet_unref(m->venc_split_pkt);
-    if (av_new_packet(m->venc_split_pkt, size) < 0)
-        return -1;
-    memcpy(m->venc_split_pkt->data, data, size);
-    ret = avcodec_send_packet(m->venc_split_dec, m->venc_split_pkt);
-    if (ret < 0)
-        return -1;
-    ret = avcodec_receive_frame(m->venc_split_dec, m->venc_split_frame);
-    if (ret < 0)
-        return -1;
-    e = av_dict_get(m->venc_split_frame->metadata, "mobiclip_consumed_bytes", NULL, 0);
-    if (e)
-        consumed = atoi(e->value);
-    av_frame_unref(m->venc_split_frame);
-    return (consumed >= 0 && consumed <= size) ? consumed : -1;
+    const AVCodecParameters *par = s->streams[m->video_index]->codecpar;
+    int ret = ff_mobiclip_video_size(&m->venc_split, par->width, par->height,
+                                     data, size);
+    return ret < 0 ? -1 : ret;
 }
 
 /* Write the pending video frame as one chunk, appending whole audio blocks.
@@ -1252,12 +1214,7 @@ static void mods_deinit(AVFormatContext *s)
     av_freep(&m->sxv_kf);
     av_freep(&m->sx_cbk);
     av_freep(&m->sx_pcm);
-    if (m->venc_split_dec)
-        avcodec_free_context(&m->venc_split_dec);
-    if (m->venc_split_frame)
-        av_frame_free(&m->venc_split_frame);
-    if (m->venc_split_pkt)
-        av_packet_free(&m->venc_split_pkt);
+    ff_mobiclip_splitter_free(&m->venc_split);
 }
 
 #include "libavutil/opt.h"
