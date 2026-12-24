@@ -497,7 +497,7 @@ static void fa_search_group(const double hd[FA_GROUP], const FAPadGram pg[4],
  * search for the next one starts from the decoder's state.  The floating point
  * search only approximates its rounding and saturation. */
 static double fa_error(const ChannelItems *ch, const int c[8], int gain, int pad,
-                       const int levels[FA_PULSES], const float *in)
+                       const int levels[FA_PULSES], const float *in, int ds)
 {
     ChannelItems trial = *ch;
     int16_t out[FA_GROUP] = { 0 };
@@ -505,7 +505,7 @@ static double fa_error(const ChannelItems *ch, const int c[8], int gain, int pad
 
     for (int j = 0; j < FA_PULSES; j++)
         out[pad + 3 * j] = fa_pulse[gain][levels[j]];
-    fa_filter(&trial, c, out, FA_GROUP, 0);
+    fa_filter(&trial, c, out, FA_GROUP, ds);
     for (int i = 0; i < FA_GROUP; i++) {
         const double d = out[i] / 32768.f - in[i];
         err += d * d;
@@ -514,7 +514,7 @@ static double fa_error(const ChannelItems *ch, const int c[8], int gain, int pad
 }
 
 static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
-                      int levels[FA_PULSES], const float *in)
+                      int levels[FA_PULSES], const float *in, int ds)
 {
     int16_t out[FA_GROUP] = { 0 };
     int c[8];
@@ -524,7 +524,7 @@ static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
         c[i] = fa_refl_tab[i][idx[i]];
 
     /* one refinement pass in the decoder's own arithmetic */
-    best = fa_error(ch, c, *gain, pad, levels, in);
+    best = fa_error(ch, c, *gain, pad, levels, in, ds);
     for (int j = 0; j < FA_PULSES; j++) {
         const int start = levels[j];
         int keep = start;
@@ -533,7 +533,7 @@ static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
             double err;
 
             levels[j] = v;
-            err = fa_error(ch, c, *gain, pad, levels, in);
+            err = fa_error(ch, c, *gain, pad, levels, in, ds);
             if (err < best) {
                 best = err;
                 keep = v;
@@ -544,7 +544,7 @@ static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
 
     for (int j = 0; j < FA_PULSES; j++)
         out[pad + 3 * j] = fa_pulse[*gain][levels[j]];
-    fa_filter(ch, c, out, FA_GROUP, 0);
+    fa_filter(ch, c, out, FA_GROUP, ds);
 
     for (int i = 0; i < 8; i++)
         ch->f[i] = ch->lattice[7 - i] / 32768.f;
@@ -553,7 +553,7 @@ static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
 
 static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
                                const float *samples, const float *lookahead,
-                               uint8_t *dst)
+                               uint8_t *dst, int ds)
 {
     float x[FA_HISTORY + 256 + FA_LOOKAHEAD], m[8], h[FA_GROUP];
     double hd[FA_GROUP];
@@ -652,7 +652,7 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
         gain = s->gain[gains[g]];
         for (int j = 0; j < FA_PULSES; j++)
             buf[pads[g] + 3 * j] = gain * (2 * levels[g][j] - 7);
-        fa_commit(ch, idx, &gains[g], pads[g], levels[g], in);
+        fa_commit(ch, idx, &gains[g], pads[g], levels[g], in, ds);
     }
 
     for (int i = 0; i < 8; i++)
@@ -713,7 +713,7 @@ static int fastaudio_encode_channel(AVCodecContext *avctx, void *arg)
     const FastAudioChannelJob *job = arg;
 
     fa_encode_subframe(job->s, &job->s->ch[job->channel], job->samples,
-                       job->lookahead, job->dst);
+                       job->lookahead, job->dst, avctx->profile == 1);
     return 0;
 }
 

@@ -62,8 +62,8 @@ static int mobi_aenc_set_lookahead(MobiAudioEnc *a)
                           a->channels * MOBI_FASTAUDIO_LOOKAHEAD * sizeof(float), 0);
 }
 
-/* fastaudio_ds_mods is unused: FastAudio is the same stream on the DS and the
- * 3DS, the last sample of a group being three bits on both. */
+/* fastaudio_ds_mods: the file is for the DS decoder, whose filter arithmetic
+ * differs from the Wii's when overdriven.  The bitstream is the same. */
 static int mobi_aenc_init(MobiAudioEnc *a, int target, enum AVCodecID adpcm_id,
                           const AVChannelLayout *chl, int sample_rate,
                           int fastaudio_ds_mods)
@@ -95,6 +95,8 @@ static int mobi_aenc_init(MobiAudioEnc *a, int target, enum AVCodecID adpcm_id,
     a->enc->sample_fmt  = sfmt;
     if (target == MOBI_AUDIO_FASTAUDIO)
         a->enc->frame_size = 256;
+    if (target == MOBI_AUDIO_FASTAUDIO && fastaudio_ds_mods)
+        a->enc->profile = 1;
     if (avcodec_open2(a->enc, codec, NULL) < 0) {
         avcodec_free_context(&a->enc);
         return AVERROR(EINVAL);
