@@ -317,6 +317,10 @@ typedef struct MoMuxContext {
     int mobi_dbg;
     int mobi_muxdbg;
     int64_t file_end;          /* actual end-of-file position after last sequential write */
+    int64_t last_chunk_pos;
+    uint32_t last_chunk_size;
+    int      last_chunk_key;
+    int      pcm_carry;        /* mono PCM sample held over to keep chunks even */
 
     /* In-muxer PCM→FastAudio encoder (used when -mo_audio fastaudio and input is PCM_S16LE) */
     AVCodecContext *fa_enc;
@@ -500,6 +504,12 @@ static int mo_write_header(AVFormatContext *s)
 
     int no_audio = (mo->audio_codec == 4);
     mo->num_tracks = num_audio_streams;
+    /* multitrack files can be read, but writing them is not implemented:
+     * the tracks' packets would end up interleaved as one */
+    if (num_audio_streams > 1) {
+        av_log(s, AV_LOG_ERROR, "Only one audio track can be written.\n");
+        return AVERROR_PATCHWELCOME;
+    }
     int min_streams = no_audio ? 1 : 2;
 
     if (s->nb_streams < min_streams || (no_audio && num_audio_streams > 0)) {
@@ -561,6 +571,7 @@ static int mo_write_header(AVFormatContext *s)
         }
         if (apars->codec_id != AV_CODEC_ID_PCM_S16LE &&
             apars->codec_id != AV_CODEC_ID_VORBIS    &&
+            apars->codec_id != AV_CODEC_ID_ADPCM_IMA_MOBICLIP_WII &&
             apars->codec_id != AV_CODEC_ID_FASTAUDIO) {
             av_log(s, AV_LOG_ERROR,
                    "Unsupported audio codec - use pcm_s16le (default, will be packed "
@@ -656,11 +667,13 @@ static int mo_write_header(AVFormatContext *s)
         if (apars->codec_id == AV_CODEC_ID_FASTAUDIO) final_codec = 0;
         else if (apars->codec_id == AV_CODEC_ID_PCM_S16LE) final_codec = 1;
         else if (apars->codec_id == AV_CODEC_ID_VORBIS) final_codec = 3;
+        else if (apars->codec_id == AV_CODEC_ID_ADPCM_IMA_MOBICLIP_WII) final_codec = 1;
     }
     /* Encoded audio is stored as it is, so the header has to name its codec. */
     if (!no_audio && final_codec != 4 &&
         (apars->codec_id == AV_CODEC_ID_FASTAUDIO && final_codec != 0 ||
-         apars->codec_id == AV_CODEC_ID_VORBIS    && final_codec != 3)) {
+         apars->codec_id == AV_CODEC_ID_VORBIS    && final_codec != 3 ||
+         apars->codec_id == AV_CODEC_ID_ADPCM_IMA_MOBICLIP_WII && final_codec != 1)) {
         av_log(s, AV_LOG_ERROR, "%s input does not match the -mo_audio codec\n",
                avcodec_get_name(apars->codec_id));
         return AVERROR(EINVAL);
@@ -695,8 +708,9 @@ static int mo_write_header(AVFormatContext *s)
     /* adpcm(1) and pcm(2) both accept PCM_S16LE and buffer in pcm_buf.
      * fastaudio(0) with PCM input also buffers in pcm_buf for in-muxer encoding.
      * no_audio (4) has no audio processing. */
-    mo->adpcm_mode = (!no_audio && (final_codec == 1 || final_codec == 2 ||
-                      (final_codec == 0 && apars->codec_id == AV_CODEC_ID_PCM_S16LE))) ? 1 : 0;
+    /* only PCM input is buffered and packed here; encoded audio is copied */
+    mo->adpcm_mode = !no_audio && apars->codec_id == AV_CODEC_ID_PCM_S16LE &&
+                     final_codec >= 0 && final_codec <= 2;
 
     switch (final_codec) {
     case 1:
@@ -893,7 +907,6 @@ static int flush_chunk(AVFormatContext *s)
 
     uint8_t *audio_payload = NULL;
     int audio_payload_size = 0;   /* bytes the encoder writes for audio */
-    int audio_chunk_size = 0;     /* value reported via chunk_size header */
     int free_audio_payload = 0;
 
     if (no_audio) {
@@ -944,7 +957,6 @@ static int flush_chunk(AVFormatContext *s)
             if (!audio_payload) return AVERROR(ENOMEM);
             free_audio_payload = 1;
             audio_payload_size = encode_adpcm_blocks(mo, audio_payload, subframes);
-            audio_chunk_size = audio_payload_size;
             mo->adpcm_samples_written += subframes * WII_ADPCM_SAMPLES_PER_BLOCK;
         }
     } else if (mo->adpcm_mode && mo->audio_codec == 2) {
@@ -965,6 +977,13 @@ static int flush_chunk(AVFormatContext *s)
                 mo->samples_per_chunk_acc -= fr.num;
             }
         }
+        /* Mono chunks carry an even count, so the four byte alignment needs no
+         * filler: it would be played.  An odd sample waits for the next one. */
+        if (mo->channels == 1) {
+            target += mo->pcm_carry;
+            mo->pcm_carry = target & 1;
+            target &= ~1;
+        }
         int bytes = target * mo->channels * (int)sizeof(int16_t);
         audio_payload = av_mallocz(bytes);
         if (!audio_payload) return AVERROR(ENOMEM);
@@ -973,7 +992,6 @@ static int flush_chunk(AVFormatContext *s)
         memcpy(audio_payload, mo->pcm_buf + mo->pcm_pos * mo->channels,
                (size_t)avail * mo->channels * sizeof(int16_t));
         audio_payload_size = bytes;
-        audio_chunk_size = bytes;
         consume_pcm(mo, avail);
     } else if (is_vorbis && mo->vq_count > 0) {
         /* Retail Wii .mo Vorbis ('AV') section format — matches Nintendo SDK
@@ -1017,11 +1035,9 @@ static int flush_chunk(AVFormatContext *s)
 
         audio_payload      = mp;
         audio_payload_size = padded;
-        audio_chunk_size   = padded;
     } else if (!is_vorbis && mo->audio_buf && mo->audio_size > 0) {
         audio_payload = mo->audio_buf;
         audio_payload_size = mo->audio_size;
-        audio_chunk_size = audio_payload_size;
     }
 
     /* In-muxer PCM→FastAudio encoding.  Emit exactly the number of 256-sample
@@ -1118,7 +1134,6 @@ static int flush_chunk(AVFormatContext *s)
             if (fa_out_len > 0) {
                 audio_payload      = fa_out;
                 audio_payload_size = fa_out_len;
-                audio_chunk_size   = fa_out_len;
                 free_audio_payload = 1;
             } else {
                 av_free(fa_out);
@@ -1127,7 +1142,6 @@ static int flush_chunk(AVFormatContext *s)
                 if (audio_payload) {
                     free_audio_payload = 1;
                     audio_payload_size = 40 * mo->channels;
-                    audio_chunk_size   = audio_payload_size;
                 }
             }
         }
@@ -1137,7 +1151,6 @@ static int flush_chunk(AVFormatContext *s)
         if (audio_payload) {
             free_audio_payload = 1;
             audio_payload_size = 40 * mo->channels;
-            audio_chunk_size = audio_payload_size;
         }
     }
 
@@ -1148,65 +1161,21 @@ static int flush_chunk(AVFormatContext *s)
     int video_pad = (4 - (mo->video_size % 4)) % 4;
     int video_written = mo->video_size + video_pad;
 
-    /* Retail/SDK .mo folds the chunk's 1-4 trailing alignment-pad bytes into the
-     * audio tail: the audio is written in full, but chunk_size is reported
-     * `trail_pad` bytes short so the next chunk begins immediately after the
-     * audio (which is itself 4-aligned for block codecs).  The demuxer rounds
-     * the reported audio_size back up using those pad bytes.  MoDump rejects
-     * files where chunk_size instead counts the full audio plus a separate pad
-     * (our previous behaviour left every chunk 4 bytes too long).  Apply the
-     * fold for the block-based audio codecs (FastAudio, ADPCM); PCM/Vorbis keep
-     * an explicit pad since the demuxer does not round their audio_size up. */
-    /* Block codecs (FastAudio 0, ADPCM 1) fold the trailing pad into the audio
-     * tail on EVERY chunk (their block size is large, so the demuxer can round
-     * a folded audio_size back up unambiguously).  PCM (2) has a 1-frame block
-     * (channels*2 == 4 bytes) equal to the pad granularity, so folding a pad-4
-     * chunk would be indistinguishable from a whole frame and lose audio; retail
-     * folds only PCM's FIRST chunk (the pad-3 quirk) and leaves later PCM chunks
-     * unfolded (audio_size already frame-aligned + a separate pad). */
-    /* Vorbis (3): retail folds the pad too.  Our section is already 4-aligned
-     * (padded above), so the generic fold path applies whenever the chunk
-     * actually carries an audio section. */
-    int fold_audio = (mo->audio_codec == 0 || mo->audio_codec == 1) ||
-                     (mo->audio_codec == 2 && mo->chunk_count == 0) ||
-                     (mo->audio_codec == 3 && audio_chunk_size > 0);
-
+    /* A chunk is the two size words, the video and the audio, each padded to
+     * four bytes, and the next one follows at once.  The size word is that
+     * length less 4, plus 1 on a keyframe: MoCoderAvi.exe adds the key flag to
+     * it, and every official file does this whatever its audio codec.  A
+     * demuxer finds the next chunk at chunk + size rounded up past the next
+     * multiple of four, and takes the audio to run up to there. */
+    int audio_pad = (4 - (audio_payload_size % 4)) % 4;
     int64_t chunk_start = avio_tell(pb);
-    uint32_t chunk_full = (uint32_t)(video_written + audio_chunk_size + 8);
-
-    /* A folded chunk writes no pad bytes of its own, so the next chunk begins
-     * at chunk_start + chunk_full — and the demuxer's next-chunk formula,
-     * raw_end + (4 - raw_end % 4), ALWAYS lands on a 4-byte boundary.  Folding
-     * is therefore only self-consistent when chunk_full is itself 4-aligned;
-     * otherwise the two disagree and the demuxer reads the next header from the
-     * wrong offset, ending the stream after chunk 0.
-     *
-     * Block codecs and Vorbis are 4-aligned by construction (block sizes and
-     * the zero-padded section), and so is stereo PCM (4-byte frames).  Mono PCM
-     * has a 2-byte frame, so half its chunks are not — that is the whole bug.
-     * Fall back to the explicit-pad path there, which agrees with the demuxer
-     * for every alignment. */
-    if (chunk_full % 4)
-        fold_audio = 0;
-
-    int trail_pad = (int)(4 - ((chunk_start + chunk_full) % 4));
-    if (trail_pad == 0) trail_pad = 4;        /* demuxer formula never yields 0 */
-    /* SDK quirk verified against retail (basic.mo, testF.mo) and accepted by
-     * MoDump: the VERY FIRST chunk reports its folded audio one byte longer
-     * (trailing pad 3 instead of 4); every later chunk uses 4.  Replicating
-     * this is required — MoDump rejects a first chunk whose audio_size is the
-     * "natural" N*block-4. */
-    if (fold_audio && mo->chunk_count == 0 && trail_pad == 4)
-        trail_pad = 3;
-    /* Retail Vorbis ('AV') clips fold by 3 on EVERY audio chunk, not just the
-     * first: every chunk_size is ≡ 1 (mod 4) -> the demuxer always recovers a
-     * 3-byte pad (verified against the Excitebike Info Video).  Match that so
-     * our chunk framing is byte-identical to the SDK's. */
-    if (fold_audio && mo->audio_codec == 3 && trail_pad == 4)
-        trail_pad = 3;
-    uint32_t chunk_size = fold_audio ? chunk_full - trail_pad : chunk_full;
-    if (chunk_size > mo->max_chunk_size)
-        mo->max_chunk_size = chunk_size;
+    uint32_t chunk_size = video_written + audio_payload_size + audio_pad + 4 +
+                          !!mo->video_is_key;
+    /* the header's largest chunk does not count the key flag */
+    mo->max_chunk_size = FFMAX(mo->max_chunk_size, chunk_size - !!mo->video_is_key);
+    mo->last_chunk_pos   = chunk_start;
+    mo->last_chunk_size  = chunk_size;
+    mo->last_chunk_key   = !!mo->video_is_key;
 
     /* Record keyframe */
     if (mo->video_is_key && mo->ki_kf_offsets) {
@@ -1230,7 +1199,7 @@ static int flush_chunk(AVFormatContext *s)
     /* Chunk header: LITTLE ENDIAN (standard for MOC5) */
     if (mo->mobi_muxdbg)
         fprintf(stderr,"[CHUNK] #%d pos=%lld cs=%u vs=%u aus=%d\n",
-            mo->chunk_count, (long long)chunk_start, chunk_size, video_written, audio_chunk_size);
+            mo->chunk_count, (long long)chunk_start, chunk_size, video_written, audio_payload_size);
     avio_wl32(pb, chunk_size);
     avio_wl32(pb, (uint32_t)video_written);
 
@@ -1244,21 +1213,8 @@ static int flush_chunk(AVFormatContext *s)
     if (audio_payload_size > 0)
         avio_write(pb, audio_payload, audio_payload_size);
 
-    /* Trailing chunk padding: the demuxer computes
-     *   raw_end = chunk_pos + chunk_size
-     *   pad     = 4 - (raw_end % 4)     // always 1-4
-     *   next    = raw_end + pad
-     * and seeks to `next`. We must write those pad bytes so
-     * the next chunk header lands at the right position.
-     *
-     * For folded (block-audio) chunks we already wrote the full audio; its last
-     * `trail_pad` bytes ARE the alignment padding the demuxer re-reads, so we
-     * must NOT emit extra pad bytes (that is exactly the 4-byte-too-long bug).
-     * For non-folded chunks (PCM/Vorbis) write the pad explicitly. */
-    if (!fold_audio) {
-        for (int i = 0; i < trail_pad; i++)
-            avio_w8(pb, 0);
-    }
+    for (int i = 0; i < audio_pad; i++)
+        avio_w8(pb, 0xff);
 
     /* Cleanup */
     av_freep(&mo->video_buf);
@@ -1495,9 +1451,28 @@ static int mo_write_trailer(AVFormatContext *s)
     }
 
     if (!mo->adpcm_mode) {
+        /* Encoded audio that arrived after the last video frame was packed
+         * belongs to that last chunk. */
+        if (mo->audio_size > 0 && mo->chunk_count > 0 &&
+            (pb->seekable & AVIO_SEEKABLE_NORMAL)) {
+            int pad = (4 - (mo->audio_size % 4)) % 4;
+
+            avio_write(pb, mo->audio_buf, mo->audio_size);
+            for (int i = 0; i < pad; i++)
+                avio_w8(pb, 0xff);
+            mo->file_end = avio_tell(pb);
+            mo->last_chunk_size += mo->audio_size + pad;
+            mo->max_chunk_size = FFMAX(mo->max_chunk_size,
+                                       mo->last_chunk_size - mo->last_chunk_key);
+            avio_seek(pb, mo->last_chunk_pos, SEEK_SET);
+            avio_wl32(pb, mo->last_chunk_size);
+            avio_seek(pb, mo->file_end, SEEK_SET);
+        }
         av_freep(&mo->audio_buf);
         mo->audio_size = 0;
     }
+    avio_wl32(pb, 0);
+    mo->file_end = avio_tell(pb);
 
     if (mo->vq_count > 0)
         av_log(s, AV_LOG_WARNING, "%d Vorbis packet(s) left unmuxed at end of "

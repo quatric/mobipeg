@@ -626,7 +626,11 @@ static int mo_read_packet(AVFormatContext *s, AVPacket *pkt)
                 if (ch <= 0) ch = 1;
                 block_size = ch * 40;
             }
-            if (block_size > 0) {
+            if (s->streams[1]->codecpar->codec_id == AV_CODEC_ID_PCM_S16LE) {
+                /* PCM runs up to the next chunk; chunk_size says 3 or 4
+                 * bytes less, which is whole stereo frames. */
+                read_size = (mo->next_chunk_pos - avio_tell(pb)) / block_size * block_size;
+            } else if (block_size > 0) {
                 int remainder = read_size % block_size;
                 if (remainder != 0) {
                     /* A non-whole-block audio_size means the muxer folded this

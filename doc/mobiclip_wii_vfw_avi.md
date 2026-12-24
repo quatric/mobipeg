@@ -56,3 +56,13 @@ The decoders in the SDK's `MoDump.exe` were run under emulation and compared wit
 * **IMA ADPCM and FastAudio.**  Sample exact.  Both are integer codecs: IMA sums the shifted step terms, and
   FastAudio is a 16-bit saturating lattice filter with its own tables.  The FastAudio encoder runs that filter on
   each group it chooses, so it predicts what the console will produce.
+
+## `.mo` chunk layout
+
+Compared against files the SDK's converter wrote (stream copied through mobipeg):
+
+* A chunk is the chunk size, the video size, the video and the audio, both four byte aligned, and the next chunk
+  follows at once.  The chunk size is that length less 4, **plus 1 on a keyframe**.  The header's largest chunk
+  value does not count the keyframe bit.
+* The file ends with four zero bytes.
+* mobipeg writes one audio track.  It can read multitrack files but refuses to write them.
