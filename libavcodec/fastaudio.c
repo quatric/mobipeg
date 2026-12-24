@@ -202,7 +202,7 @@ static int fastaudio_decode(AVCodecContext *avctx, AVFrame *frame,
                 c[5] = fa_refl5[index5 & 15];
             }
 
-            fa_filter(ch, c, out, 256, avctx->codec_tag == MKTAG('M','O','D','S'));
+            fa_filter(ch, c, out, 256, avctx->profile == 1);
         }
     }
 

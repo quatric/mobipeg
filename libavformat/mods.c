@@ -239,7 +239,7 @@ static int mods_read_header(AVFormatContext *s)
             switch (acodec) {
             case 2:  ast->codecpar->codec_id = AV_CODEC_ID_FASTAUDIO;
                      /* tells the decoder to use the DS arithmetic */
-                     ast->codecpar->codec_tag = MKTAG('M','O','D','S');       break;
+                     ast->codecpar->profile = 1;                              break;
             case 3:  ast->codecpar->codec_id = AV_CODEC_ID_ADPCM_IMA_NDS;     break;
             case 4:  ast->codecpar->codec_id = AV_CODEC_ID_PCM_S16LE;         break;
             default: ast->codecpar->codec_id = AV_CODEC_ID_NONE;              break;
