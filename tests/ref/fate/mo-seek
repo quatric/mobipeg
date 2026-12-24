@@ -1,12 +1,12 @@
-36d6a4b3740ec370e35b587ce7be2b45 *tests/data/fate/mo-seek.mobiclip_mo
-21096 tests/data/fate/mo-seek.mobiclip_mo
+facf2b518ff121d33b9b7d3b85a7a8fc *tests/data/fate/mo-seek.mobiclip_mo
+21088 tests/data/fate/mo-seek.mobiclip_mo
 #tb 0: 1/25
 #media_type 0: video
 #codec_id 0: rawvideo
 #dimensions 0: 160x128
 #sar 0: 0/1
-0,          0,          0,        1,    30720, 0x124cd2f5
-0,          1,          1,        1,    30720, 0xa1b5dbc9
-0,          2,          2,        1,    30720, 0xa861da1e
-0,          3,          3,        1,    30720, 0x17f2d3b6
-0,          4,          4,        1,    30720, 0x45fbd1f3
+0,          0,          0,        1,    30720, 0x3954d4ed
+0,          1,          1,        1,    30720, 0xc03cd92f
+0,          2,          2,        1,    30720, 0x37fbdba5
+0,          3,          3,        1,    30720, 0x5d52d768
+0,          4,          4,        1,    30720, 0x409bcd69
