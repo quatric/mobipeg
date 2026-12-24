@@ -1,2 +1,23 @@
 8ff67d860fff60aa2bd8b81b05d62dca *tests/data/fate/avi-vxs2.avi
 11668 tests/data/fate/avi-vxs2.avi
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 256x192
+#sar 0: 1/1
+0,          0,          0,        1,    73728, 0x284e6fe1
+0,          1,          1,        1,    73728, 0x72d66daf
+0,          2,          2,        1,    73728, 0xd0d2a52c
+0,          3,          3,        1,    73728, 0x2e61c4e6
+0,          4,          4,        1,    73728, 0x552de7ea
+0,          5,          5,        1,    73728, 0xbb5c118c
+0,          6,          6,        1,    73728, 0x07672888
+0,          7,          7,        1,    73728, 0xa8703a13
+0,          8,          8,        1,    73728, 0xfead3c40
+0,          9,          9,        1,    73728, 0xf2a24a83
+[STREAM]
+codec_name=mobiclip
+codec_tag_string=VXS2
+width=256
+height=192
+[/STREAM]
