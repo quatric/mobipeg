@@ -1850,7 +1850,7 @@ static const AVOption options[] = {
     { "udu_sei",      "Use user data unregistered SEI if available",      OFFSET(udu_sei),  AV_OPT_TYPE_BOOL,   { .i64 = 0 }, 0, 1, VE },
     { "x264-params",  "Override the x264 configuration using a :-separated list of key=value parameters", OFFSET(x264_params), AV_OPT_TYPE_DICT, { 0 }, 0, 0, VE },
     { "mb_info",      "Set mb_info data through AVSideData, only useful when used from the API", OFFSET(mb_info), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
-    { "mobiclip",     "MobiClip H.264 mode: 0=standard H.264, 1=MO/MOFLEX tables, 2=MODS tables, 3=MO table 2", OFFSET(i_mobiclip), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 3, VE },
+    { "mobiclip",     "MobiClip H.264 mode: 0=standard H.264, 1=MO/MOFLEX tables, 2=MODS tables", OFFSET(i_mobiclip), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 2, VE },
     { "mobiclip_scenecut", "MobiClip keyframe when more than this percentage of the picture changed (0=x264's scene cut detection, -1=auto: 90 for MO/MOFLEX)", OFFSET(i_mobi_scenecut), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 100, VE },
     { "moflex",       "MobiClip MOFLEX mode (flexible=1, standard=0, -1=auto: on when mobiclip)", OFFSET(b_moflex), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 1, VE },
     { "mobi_qyx",     "MobiClip QY extension tier (0-15)", OFFSET(i_mobi_qyx), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 15, VE },

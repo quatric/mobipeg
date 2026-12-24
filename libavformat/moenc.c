@@ -657,6 +657,14 @@ static int mo_write_header(AVFormatContext *s)
         else if (apars->codec_id == AV_CODEC_ID_PCM_S16LE) final_codec = 1;
         else if (apars->codec_id == AV_CODEC_ID_VORBIS) final_codec = 3;
     }
+    /* Encoded audio is stored as it is, so the header has to name its codec. */
+    if (!no_audio && final_codec != 4 &&
+        (apars->codec_id == AV_CODEC_ID_FASTAUDIO && final_codec != 0 ||
+         apars->codec_id == AV_CODEC_ID_VORBIS    && final_codec != 3)) {
+        av_log(s, AV_LOG_ERROR, "%s input does not match the -mo_audio codec\n",
+               avcodec_get_name(apars->codec_id));
+        return AVERROR(EINVAL);
+    }
     /* no_audio is already defined at the start of mo_write_header */
 
     /* FORMAT_UNKNOWN_AUDIO ('P' 0xc6) — a fixed 8-byte audio descriptor that
@@ -1649,7 +1657,7 @@ static void mo_deinit(AVFormatContext *s)
 #define ENC AV_OPT_FLAG_ENCODING_PARAM
 
 static const AVOption mo_options[] = {
-    { "mo_audio", "MobiClip audio codec", OFFSET(audio_codec), AV_OPT_TYPE_INT, {.i64 = 1}, -1, 4, ENC, "mo_audio" },
+    { "mo_audio", "MobiClip audio codec (-1 = follow the input: ADPCM for PCM)", OFFSET(audio_codec), AV_OPT_TYPE_INT, {.i64 = -1}, -1, 4, ENC, "mo_audio" },
     { "fastaudio", "FastAudio", 0, AV_OPT_TYPE_CONST, {.i64 = 0}, 0, 0, ENC, "mo_audio" },
     { "adpcm", "ADPCM", 0, AV_OPT_TYPE_CONST, {.i64 = 1}, 0, 0, ENC, "mo_audio" },
     { "pcm", "PCM", 0, AV_OPT_TYPE_CONST, {.i64 = 2}, 0, 0, ENC, "mo_audio" },

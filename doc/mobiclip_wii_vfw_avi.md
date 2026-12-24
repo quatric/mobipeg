@@ -28,7 +28,7 @@ The same layout as the [DS codecs' AVIs](mobiclip_ds_vfw_avi.md):
 
 The codec's settings are "Detection threshold" (scene change, default 90: a key frame when more than that
 percentage of the image has changed) and "Maximum Interval" (default 10 seconds).  For MO and MOFLEX tables
-(`-mobiclip 1` or `3`) the encoder follows them:
+(`-mobiclip 1`) the encoder follows them:
 
 * `-g` defaults to 10 seconds of frames, rounded down.  The samples shipped with the SDK show exactly that
   rounding: 149 frames at 29.97 fps for 5 s, 719 at 23.996 fps for 30 s.
@@ -46,3 +46,13 @@ analysis and was not run: `MoCoderAvi.exe` sets the 4-byte skip when it opens th
 describes its output format as `VXS2`.  Nothing written here has been converted by the real `MoCoderAvi.exe`.
 
 FATE: `fate-avi-vxs2`.
+
+## Checked against the official decoders
+
+The decoders in the SDK's `MoDump.exe` were run under emulation and compared with mobipeg's:
+
+* **Video.**  All 8791 frames of five SDK samples, and encodes at a range of sizes and rate control settings,
+  decode identically.
+* **IMA ADPCM and FastAudio.**  Sample exact.  Both are integer codecs: IMA sums the shifted step terms, and
+  FastAudio is a 16-bit saturating lattice filter with its own tables.  The FastAudio encoder runs that filter on
+  each group it chooses, so it predicts what the console will produce.

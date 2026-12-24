@@ -35,11 +35,15 @@
 #include "bytestream.h"
 #include "codec_internal.h"
 #include "decode.h"
+#include "fastaudio_tables.h"
 
 typedef struct ChannelItems {
     float f[8];
     float last;
     float history[65];      /* encoder: the input just before the sub-frame */
+    /* the decoder's fixed point filter state; the rest is the encoder's */
+    int16_t lattice[8];
+    int16_t deemphasis;
 } ChannelItems;
 
 typedef struct FastAudioContext {
@@ -60,40 +64,16 @@ static av_cold int fastaudio_init(AVCodecContext *avctx)
 {
     FastAudioContext *s = avctx->priv_data;
 
-    avctx->sample_fmt = AV_SAMPLE_FMT_FLTP;
+    {
+        static const struct { const int16_t *tab; int len; } refl[8] = {
+            { fa_refl0, 64 }, { fa_refl0, 64 }, { fa_refl2, 32 }, { fa_refl3, 32 },
+            { fa_refl4, 16 }, { fa_refl5, 16 }, { fa_refl6,  8 }, { fa_refl7,  8 },
+        };
 
-    for (int i = 0; i < 8; i++)
-        s->table[0][i] = (i - 159.5f) / 160.f;
-    for (int i = 0; i < 11; i++)
-        s->table[0][i + 8] = (i - 37.5f) / 40.f;
-    for (int i = 0; i < 27; i++)
-        s->table[0][i + 8 + 11] = (i - 13.f) / 20.f;
-    for (int i = 0; i < 11; i++)
-        s->table[0][i + 8 + 11 + 27] = (i + 27.5f) / 40.f;
-    for (int i = 0; i < 7; i++)
-        s->table[0][i + 8 + 11 + 27 + 11] = (i + 152.5f) / 160.f;
-
-    memcpy(s->table[1], s->table[0], sizeof(s->table[0]));
-
-    for (int i = 0; i < 7; i++)
-        s->table[2][i] = (i - 33.5f) / 40.f;
-    for (int i = 0; i < 25; i++)
-        s->table[2][i + 7] = (i - 13.f) / 20.f;
-
-    for (int i = 0; i < 32; i++)
-        s->table[3][i] = -s->table[2][31 - i];
-
-    for (int i = 0; i < 16; i++)
-        s->table[4][i] = i * 0.22f / 3.f - 0.6f;
-
-    for (int i = 0; i < 16; i++)
-        s->table[5][i] = i * 0.20f / 3.f - 0.3f;
-
-    for (int i = 0; i < 8; i++)
-        s->table[6][i] = i * 0.36f / 3.f - 0.4f;
-
-    for (int i = 0; i < 8; i++)
-        s->table[7][i] = i * 0.34f / 3.f - 0.2f;
+        for (int i = 0; i < 8; i++)
+            for (int j = 0; j < refl[i].len; j++)
+                s->table[i][j] = refl[i].tab[j] / 32768.f;
+    }
 
     s->ch = av_calloc(avctx->ch_layout.nb_channels, sizeof(*s->ch));
     if (!s->ch)
@@ -117,6 +97,43 @@ static int read_bits(int bits, int *ppos, unsigned *src)
 static const uint8_t bits[8] = { 6, 6, 5, 5, 4, 0, 3, 3, };
 
 
+static av_cold int fastaudio_decode_init(AVCodecContext *avctx)
+{
+    avctx->sample_fmt = AV_SAMPLE_FMT_S16P;
+    return fastaudio_init(avctx);
+}
+
+/* Q15 product, rounded and saturated */
+static inline int fa_mulr(int a, int b)
+{
+    return av_clip_int16((a * b + 0x4000) >> 15);
+}
+
+static const int16_t *const fa_refl_tab[8] = {
+    fa_refl0, fa_refl0, fa_refl2, fa_refl3, fa_refl4, fa_refl5, fa_refl6, fa_refl7,
+};
+
+/* The lattice synthesis filter and de-emphasis, in the official decoder's
+ * 16-bit saturating arithmetic.  out holds the excitation on entry. */
+static void fa_filter(ChannelItems *ch, const int c[8], int16_t *out, int len)
+{
+    for (int n = 0; n < len; n++) {
+        int x = out[n];
+
+        x = av_clip_int16(x - fa_mulr(c[7], ch->lattice[7]));
+        for (int k = 6; k >= 0; k--) {
+            const int d = ch->lattice[k];
+
+            x = av_clip_int16(x - fa_mulr(c[k], d));
+            ch->lattice[k + 1] = av_clip_int16(d + fa_mulr(x, c[k]));
+        }
+        ch->lattice[0] = x;
+
+        ch->deemphasis = av_clip_int16(((ch->deemphasis * 0x6e14 + 0x4000) >> 15) + x);
+        out[n] = av_clip_int16(ch->deemphasis * 2);
+    }
+}
+
 static int fastaudio_decode(AVCodecContext *avctx, AVFrame *frame,
                             int *got_frame, AVPacket *pkt)
 {
@@ -137,17 +154,18 @@ static int fastaudio_decode(AVCodecContext *avctx, AVFrame *frame,
     for (int subframe = 0; subframe < subframes; subframe++) {
         for (int channel = 0; channel < avctx->ch_layout.nb_channels; channel++) {
             ChannelItems *ch = &s->ch[channel];
-            float result[256] = { 0 };
+            int16_t *out = (int16_t *)frame->extended_data[channel] + 256 * subframe;
             unsigned src[10];
             int inds[4], pads[4];
-            float m[8];
+            int c[8];
             int pos = 0;
 
             for (int i = 0; i < 10; i++)
                 src[i] = bytestream2_get_le32(&gb);
 
+            /* c[7] filters first; the sixth has no bits of its own here */
             for (int i = 0; i < 8; i++)
-                m[7 - i] = s->table[i][read_bits(bits[i], &pos, src)];
+                c[i] = fa_refl_tab[i][read_bits(bits[i], &pos, src)];
 
             for (int i = 0; i < 4; i++)
                 inds[3 - i] = read_bits(6, &pos, src);
@@ -155,16 +173,17 @@ static int fastaudio_decode(AVCodecContext *avctx, AVFrame *frame,
             for (int i = 0; i < 4; i++)
                 pads[3 - i] = read_bits(2, &pos, src);
 
+            memset(out, 0, 256 * sizeof(*out));
             for (int i = 0, index5 = 0; i < 4; i++) {
-                float value = av_int2float((inds[i] + 1) << 20) * powf(2.f, 116.f);
+                const int16_t *pulse = fa_pulse[inds[i]];
 
                 for (int j = 0, tmp = 0; j < 21; j++) {
                     /* The last sample's three bits are the upper ones of tmp, the
                      * four bits that close the two words of this sub-block; the
-                     * lowest one only selects m[2] and is no part of the sample. */
+                     * lowest one only selects c[5] and is no part of the sample. */
                     const int v = j == 20 ? tmp >> 1 : read_bits(3, &pos, src);
 
-                    result[i * 64 + pads[i] + j * 3] = value * (2.0f * v - 7.0f);
+                    out[i * 64 + pads[i] + j * 3] = pulse[v];
 
                     if (j % 10 == 9)
                         tmp = 4 * tmp + read_bits(2, &pos, src);
@@ -172,24 +191,10 @@ static int fastaudio_decode(AVCodecContext *avctx, AVFrame *frame,
                         index5 = FFMIN(2 * index5 + tmp % 2, 63);
                 }
 
-                m[2] = s->table[5][index5];
+                c[5] = fa_refl5[index5 & 15];
             }
 
-            for (int i = 0; i < 256; i++) {
-                float x = result[i];
-
-                for (int j = 0; j < 8; j++) {
-                    x -= m[j] * ch->f[j];
-                    ch->f[j] += m[j] * x;
-                }
-
-                memmove(&ch->f[0], &ch->f[1], sizeof(float) * 7);
-                ch->f[7] = x;
-                ch->last = x + ch->last * 0.86f;
-                result[i] = ch->last * 2.f;
-            }
-
-            memcpy(frame->extended_data[channel] + 1024 * subframe, result, 256 * sizeof(float));
+            fa_filter(ch, c, out, 256);
         }
     }
 
@@ -480,6 +485,64 @@ static void fa_search_group(const double hd[FA_GROUP], const FAPadGram pg[4],
     }
 }
 
+/* Move the filter over one chosen group exactly as the decoder will, so the
+ * search for the next one starts from the decoder's state.  The floating point
+ * search only approximates its rounding and saturation. */
+static double fa_error(const ChannelItems *ch, const int c[8], int gain, int pad,
+                       const int levels[FA_PULSES], const float *in)
+{
+    ChannelItems trial = *ch;
+    int16_t out[FA_GROUP] = { 0 };
+    double err = 0;
+
+    for (int j = 0; j < FA_PULSES; j++)
+        out[pad + 3 * j] = fa_pulse[gain][levels[j]];
+    fa_filter(&trial, c, out, FA_GROUP);
+    for (int i = 0; i < FA_GROUP; i++) {
+        const double d = out[i] / 32768.f - in[i];
+        err += d * d;
+    }
+    return err;
+}
+
+static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
+                      int levels[FA_PULSES], const float *in)
+{
+    int16_t out[FA_GROUP] = { 0 };
+    int c[8];
+    double best;
+
+    for (int i = 0; i < 8; i++)
+        c[i] = fa_refl_tab[i][idx[i]];
+
+    /* one refinement pass in the decoder's own arithmetic */
+    best = fa_error(ch, c, *gain, pad, levels, in);
+    for (int j = 0; j < FA_PULSES; j++) {
+        const int start = levels[j];
+        int keep = start;
+
+        for (int v = FFMAX(start - 1, 0); v <= FFMIN(start + 1, 7); v += 2) {
+            double err;
+
+            levels[j] = v;
+            err = fa_error(ch, c, *gain, pad, levels, in);
+            if (err < best) {
+                best = err;
+                keep = v;
+            }
+        }
+        levels[j] = keep;
+    }
+
+    for (int j = 0; j < FA_PULSES; j++)
+        out[pad + 3 * j] = fa_pulse[*gain][levels[j]];
+    fa_filter(ch, c, out, FA_GROUP);
+
+    for (int i = 0; i < 8; i++)
+        ch->f[i] = ch->lattice[7 - i] / 32768.f;
+    ch->last = ch->deemphasis / 32768.f;
+}
+
 static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
                                const float *samples, const float *lookahead,
                                uint8_t *dst)
@@ -581,7 +644,7 @@ static void fa_encode_subframe(FastAudioContext *s, ChannelItems *ch,
         gain = s->gain[gains[g]];
         for (int j = 0; j < FA_PULSES; j++)
             buf[pads[g] + 3 * j] = gain * (2 * levels[g][j] - 7);
-        fa_synthesize(ch, m, buf, FA_GROUP);
+        fa_commit(ch, idx, &gains[g], pads[g], levels[g], in);
     }
 
     for (int i = 0; i < 8; i++)
@@ -696,7 +759,7 @@ const FFCodec ff_fastaudio_decoder = {
     .p.id           = AV_CODEC_ID_FASTAUDIO,
     .p.priv_class   = &fastaudio_decoder_class,
     .priv_data_size = sizeof(FastAudioContext),
-    .init           = fastaudio_init,
+    .init           = fastaudio_decode_init,
     FF_CODEC_DECODE_CB(fastaudio_decode),
     .close          = fastaudio_close,
     .p.capabilities = AV_CODEC_CAP_DR1,

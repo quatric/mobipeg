@@ -2173,8 +2173,10 @@ static int adpcm_decode_frame(AVCodecContext *avctx, AVFrame *frame,
                 samples = samples_p[channel] + 256 * subframe;
                 for (int n = 0; n < 256; n += 2) {
                     int v = bytestream2_get_byteu(&gb);
-                    *samples++ = adpcm_ima_expand_nibble(cs, v & 0x0F, 3);
-                    *samples++ = adpcm_ima_expand_nibble(cs, v >> 4,   3);
+                    /* The official decoder sums the step's shifted terms one
+                     * by one, which rounds unlike adpcm_ima_expand_nibble(). */
+                    *samples++ = ff_adpcm_ima_qt_expand_nibble(cs, v & 0x0F);
+                    *samples++ = ff_adpcm_ima_qt_expand_nibble(cs, v >> 4);
                 }
             }
         }
