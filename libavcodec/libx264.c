@@ -22,6 +22,7 @@
 
 #include "config_components.h"
 
+#include "mobiclip_keyframe.h"
 #include "libavutil/buffer.h"
 #include "libavutil/internal.h"
 #include "libavutil/opt.h"
@@ -142,6 +143,10 @@ typedef struct X264Context {
     char *qpfile_path;
     FFQpFile qpf;   /* the loaded qpfile (frame_count 0: none) */
     unsigned qpf_frames;  /* input frames seen: the qpfile's frame index */
+
+    int i_mobi_scenecut;      /* changed-picture percentage, 0 off, -1 auto */
+    uint8_t *mobi_sc_plane[2]; /* half resolution luma: this frame, the last */
+    int mobi_sc_have_prev;
 } X264Context;
 
 static void X264_log(void *p, int level, const char *fmt, va_list args)
@@ -615,6 +620,17 @@ static int setup_frame(AVCodecContext *ctx, const AVFrame *frame,
         break;
     }
 
+    if (x4->i_mobi_scenecut > 0) {
+        mobiclip_sc_downscale(x4->mobi_sc_plane[0], frame->data[0],
+                              frame->linesize[0], ctx->width, ctx->height);
+        if (x4->mobi_sc_have_prev && frame->pict_type == AV_PICTURE_TYPE_NONE &&
+            mobiclip_sc_is_cut(x4->mobi_sc_plane[0], x4->mobi_sc_plane[1],
+                               ctx->width / 2, ctx->height / 2, x4->i_mobi_scenecut))
+            pic->i_type = X264_TYPE_IDR;
+        FFSWAP(uint8_t *, x4->mobi_sc_plane[0], x4->mobi_sc_plane[1]);
+        x4->mobi_sc_have_prev = 1;
+    }
+
     if (x4->a53_cc) {
         void *sei_data;
         size_t sei_size;
@@ -882,6 +898,8 @@ static av_cold int X264_close(AVCodecContext *avctx)
 
     for (int i = 0; i < x4->nb_reordered_opaque; i++)
         opaque_uninit(&x4->reordered_opaque[i]);
+    av_freep(&x4->mobi_sc_plane[0]);
+    av_freep(&x4->mobi_sc_plane[1]);
     av_freep(&x4->reordered_opaque);
 
 #if X264_BUILD >= 161
@@ -1314,17 +1332,20 @@ static av_cold int X264_init(AVCodecContext *avctx)
     if (x4->chroma_offset)
         x4->params.analyse.i_chroma_qp_offset = x4->chroma_offset;
 
-    if (x4->i_mobiclip && (avctx->gop_size < 0 || avctx->gop_size == 12))
+    if (x4->i_mobiclip && (avctx->gop_size < 0 || avctx->gop_size == 12)) {
         /* MobiClip keyframe default.  With no explicit -g, fftools leaves
-         * gop_size at -1 (and the legacy default was 12); either way x264 would
-         * fall back to its own 250-frame keyint, producing only a single
-         * keyframe on short clips.  The Nintendo moenc SDK rejects clips that
-         * lack periodic keyframes ("no keyframes").  Retail Wii .mo content
-         * keeps a hard keyframe roughly every ~90 frames (~3s @ 30fps) on top
-         * of scene-cut keyframes — measured on the Wii Internet Channel
-         * reference (testF.mo): 127 keyframes / 6890 frames, max gap 89.
-         * Match that; an explicit -g still wins via the branch below. */
-        x4->params.i_keyint_max = 90;
+         * gop_size at -1 (and the legacy default was 12).  The official MO and
+         * MOFLEX codec forces a keyframe every "Maximum Interval", 10 seconds
+         * by default, rounded down to whole frames (seen in its .mo output:
+         * 149 frames at 29.97 fps for 5 s, 719 at 23.996 fps for 30 s).  The
+         * DS (MODS) codec has not been measured and keeps 90 frames. */
+        if (x4->i_mobiclip != 2 && avctx->framerate.num > 0 && avctx->framerate.den > 0)
+            x4->params.i_keyint_max = FFMAX(1, av_rescale_rnd(10, avctx->framerate.num,
+                                                              avctx->framerate.den,
+                                                              AV_ROUND_DOWN));
+        else
+            x4->params.i_keyint_max = 90;
+    }
     else if (avctx->gop_size >= 0)
         x4->params.i_keyint_max         = avctx->gop_size;
     if (avctx->max_b_frames >= 0)
@@ -1332,6 +1353,22 @@ static av_cold int X264_init(AVCodecContext *avctx)
 
     if (x4->scenechange_threshold >= 0)
         x4->params.i_scenecut_threshold = x4->scenechange_threshold;
+
+    /* Scene cuts the way the official MO/MOFLEX codec places them, in place
+     * of x264's own detection unless -sc_threshold asks for that. */
+    if (x4->i_mobi_scenecut < 0)
+        x4->i_mobi_scenecut = x4->i_mobiclip && x4->i_mobiclip != 2 &&
+                              x4->scenechange_threshold < 0 ? 90 : 0;
+    if (!x4->i_mobiclip || avctx->pix_fmt != AV_PIX_FMT_YUV420P)
+        x4->i_mobi_scenecut = 0;
+    if (x4->i_mobi_scenecut) {
+        for (int i = 0; i < 2; i++) {
+            x4->mobi_sc_plane[i] = av_malloc((avctx->width / 2 + 1) * (avctx->height / 2 + 1));
+            if (!x4->mobi_sc_plane[i])
+                return AVERROR(ENOMEM);
+        }
+        x4->params.i_scenecut_threshold = 0;
+    }
 
     if (avctx->qmin >= 0)
         x4->params.rc.i_qp_min          = avctx->qmin;
@@ -1814,6 +1851,7 @@ static const AVOption options[] = {
     { "x264-params",  "Override the x264 configuration using a :-separated list of key=value parameters", OFFSET(x264_params), AV_OPT_TYPE_DICT, { 0 }, 0, 0, VE },
     { "mb_info",      "Set mb_info data through AVSideData, only useful when used from the API", OFFSET(mb_info), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VE },
     { "mobiclip",     "MobiClip H.264 mode: 0=standard H.264, 1=MO/MOFLEX tables, 2=MODS tables, 3=MO table 2", OFFSET(i_mobiclip), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 3, VE },
+    { "mobiclip_scenecut", "MobiClip keyframe when more than this percentage of the picture changed (0=x264's scene cut detection, -1=auto: 90 for MO/MOFLEX)", OFFSET(i_mobi_scenecut), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 100, VE },
     { "moflex",       "MobiClip MOFLEX mode (flexible=1, standard=0, -1=auto: on when mobiclip)", OFFSET(b_moflex), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 1, VE },
     { "mobi_qyx",     "MobiClip QY extension tier (0-15)", OFFSET(i_mobi_qyx), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 15, VE },
     { "mobi-cq-iboost",     "MobiClip retail CQ policy: IBoostPercent, 0-100 (-1=off, use plain CQP)", OFFSET(i_mobi_cq_iboost), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, 100, VE },

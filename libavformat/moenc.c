@@ -256,12 +256,6 @@ typedef struct MoTrackContext {
     MoAdpcmChannel adpcm[2];
 } MoTrackContext;
 
-/* Maximum keyframe entries pre-allocated in the header.
- * Each entry is 8 bytes (chunk_offset u32 + frame_index u32).
- * 4096 entries => 32 KB header overhead, supports ~68 min at 1fps GOP or
- * sub-sampled for denser GOPs. */
-#define KI_MAX_ENTRIES 512
-
 typedef struct MoMuxContext {
     const AVClass *class;
     int header_size;
@@ -278,6 +272,7 @@ typedef struct MoMuxContext {
     uint32_t *ki_kf_offsets;   /* chunk byte offsets for each keyframe */
     uint32_t *ki_kf_frames;    /* frame indices for each keyframe */
     int       ki_count;        /* keyframes recorded so far */
+    int       ki_capacity;     /* allocated size of the two arrays */
 
     /* Buffered video packet waiting for audio to pair with */
     uint8_t *video_buf;
@@ -860,6 +855,7 @@ static int mo_write_header(AVFormatContext *s)
         return AVERROR(ENOMEM);
     }
     mo->ki_count = 0;
+    mo->ki_capacity = 512;
 
     mo->ki_length_offset = avio_tell(pb);
 
@@ -1206,7 +1202,17 @@ static int flush_chunk(AVFormatContext *s)
 
     /* Record keyframe */
     if (mo->video_is_key && mo->ki_kf_offsets) {
-        if (mo->ki_count < 512) {
+        /* MoCoderAvi indexes every keyframe; only the KI tag's 16-bit
+         * length, in 32-bit words, limits how many fit. */
+        if (mo->ki_count == mo->ki_capacity && mo->ki_count < UINT16_MAX / 2) {
+            int cap = FFMIN(mo->ki_capacity * 2, UINT16_MAX / 2);
+            int ret;
+            if ((ret = av_reallocp_array(&mo->ki_kf_offsets, cap, sizeof(uint32_t))) < 0 ||
+                (ret = av_reallocp_array(&mo->ki_kf_frames,  cap, sizeof(uint32_t))) < 0)
+                return ret;
+            mo->ki_capacity = cap;
+        }
+        if (mo->ki_count < mo->ki_capacity) {
             mo->ki_kf_offsets[mo->ki_count] = (uint32_t)chunk_start;
             mo->ki_kf_frames [mo->ki_count] = (uint32_t)mo->chunk_count;
             mo->ki_count++;

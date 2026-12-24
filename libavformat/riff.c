@@ -38,6 +38,8 @@ const AVCodecTag ff_codec_bmp_tags[] = {
      * AviToDs.exe and AviToMobiclipDs.exe convert to .vx and .mods */
     { AV_CODEC_ID_VX,           MKTAG('V', 'X', 'S', '1') },
     { AV_CODEC_ID_MOBICLIP,     MKTAG('M', 'O', 'D', 'S') },
+    /* and Mobiclip's Wii codec, whose AVIs MoCoderAvi.exe converts to .mo */
+    { AV_CODEC_ID_MOBICLIP,     MKTAG('V', 'X', 'S', '2') },
     { AV_CODEC_ID_MOCVX2,       MKTAG('M', 'O', 'H', 'D') },
     { AV_CODEC_ID_MOCVX2,       MKTAG('m', 'o', 'h', 'd') },
     { AV_CODEC_ID_MOCVX2,       MKTAG('V', 'X', 'S', '2') },

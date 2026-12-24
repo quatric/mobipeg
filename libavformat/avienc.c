@@ -109,14 +109,16 @@ typedef struct AVIStream {
 
 static int avi_write_packet_internal(AVFormatContext *s, AVPacket *pkt);
 
-/* Video stored the way ActImagine's DS VfW codecs store it: each chunk is the
- * 32-bit number of bits followed by the bitstream in 16-bit words. */
+/* Video stored the way ActImagine's DS VfW codecs and Mobiclip's Wii codec
+ * store it: each chunk is the 32-bit number of bits followed by the bitstream
+ * in 16-bit words. */
 static int avi_is_ds_mobiclip(const AVCodecParameters *par)
 {
     return (par->codec_id == AV_CODEC_ID_VX &&
             ff_toupper4(par->codec_tag) == MKTAG('V','X','S','1')) ||
            (par->codec_id == AV_CODEC_ID_MOBICLIP &&
-            ff_toupper4(par->codec_tag) == MKTAG('M','O','D','S'));
+            (ff_toupper4(par->codec_tag) == MKTAG('M','O','D','S') ||
+             ff_toupper4(par->codec_tag) == MKTAG('V','X','S','2')));
 }
 
 static inline AVIIentry *avi_get_ientry(const AVIIndex *idx, int ent_id)
@@ -477,7 +479,7 @@ static int avi_write_header(AVFormatContext *s)
                 avist->pal_offset = avio_tell(pb) + 40;
                 if (avi_is_ds_mobiclip(par)) {
                     if ((par->width | par->height) & 15) {
-                        av_log(s, AV_LOG_ERROR, "the DS MobiClip codecs need a "
+                        av_log(s, AV_LOG_ERROR, "the MobiClip VfW codecs need a "
                                "width and height that are multiples of 16\n");
                         return AVERROR(EINVAL);
                     }
@@ -825,9 +827,15 @@ static int avi_write_ds_mobiclip(AVFormatContext *s, AVPacket *pkt)
         /* The converters build their keyframe table from the index, so it
          * has to list every intra frame, not only the IDR ones. */
         key = data[1] & 0x80;
-        if (key && (data[1] & 0x40)) {
-            av_log(s, AV_LOG_ERROR, "this is the MOFLEX variant of MobiClip; "
-                   "MODS needs -mobiclip 2 -moflex 0\n");
+        if (ff_toupper4(par->codec_tag) == MKTAG('M','O','D','S')) {
+            if (key && (data[1] & 0x40)) {
+                av_log(s, AV_LOG_ERROR, "this is the MOFLEX variant of MobiClip; "
+                       "MODS needs -mobiclip 2 -moflex 0\n");
+                ret = AVERROR(EINVAL);
+                goto end;
+            }
+        } else if (key && !(data[1] & 0x40)) {
+            av_log(s, AV_LOG_ERROR, "the Wii's VXS2 needs -mobiclip 1 -moflex 1\n");
             ret = AVERROR(EINVAL);
             goto end;
         }

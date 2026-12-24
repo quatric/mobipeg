@@ -1602,11 +1602,12 @@ resync:
         }
         ast->seek_pos= 0;
 
-        /* The DS MobiClip VfW codecs prefix each frame with its length in bits. */
+        /* The MobiClip VfW codecs prefix each frame with its length in bits. */
         if ((st->codecpar->codec_id == AV_CODEC_ID_VX &&
              ff_toupper4(st->codecpar->codec_tag) == MKTAG('V','X','S','1') ||
              st->codecpar->codec_id == AV_CODEC_ID_MOBICLIP &&
-             ff_toupper4(st->codecpar->codec_tag) == MKTAG('M','O','D','S')) &&
+             (ff_toupper4(st->codecpar->codec_tag) == MKTAG('M','O','D','S') ||
+              ff_toupper4(st->codecpar->codec_tag) == MKTAG('V','X','S','2'))) &&
             pkt->size > 4) {
             pkt->data += 4;
             pkt->size -= 4;
