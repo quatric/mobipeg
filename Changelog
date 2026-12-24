@@ -1,6 +1,9 @@
 Entries are sorted chronologically from oldest to youngest within each release,
 releases are sorted from youngest to oldest.
 
+version <next>:
+- The intermediate AVI files of the Nintendo DS Video for Windows codecs, VXS1 (the input of AviToDs) and MODS (the input of AviToMobiclipDs), are written and read
+
 version 5.0:
 - Decoders for the MobiClip clips of the Symbian, Windows Mobile and Palm OS players: `wxs1`, `vxs1`, `vid2` and `vid3` (the MOR3 ringtones), with their `mus1` and `mus2` audio; portrait clips carry their display rotation
 - MobiClip HD (`MOHD`, VX2) video from the AVI files of the PC DirectShow codec, and the PC and phone variant of `.mods`

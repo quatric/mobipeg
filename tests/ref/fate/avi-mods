@@ -1,0 +1,23 @@
+1f87941c872387004f2aa54cba304de5 *tests/data/fate/avi-mods.avi
+11852 tests/data/fate/avi-mods.avi
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 256x192
+#sar 0: 1/1
+0,          0,          0,        1,   147456, 0x92f6c682
+0,          1,          1,        1,   147456, 0x9333dfd2
+0,          2,          2,        1,   147456, 0x3ff33d3e
+0,          3,          3,        1,   147456, 0x82616a41
+0,          4,          4,        1,   147456, 0xb2f2840c
+0,          5,          5,        1,   147456, 0x8917229c
+0,          6,          6,        1,   147456, 0xc5b015c6
+0,          7,          7,        1,   147456, 0x99f1626b
+0,          8,          8,        1,   147456, 0x12dd6dbb
+0,          9,          9,        1,   147456, 0x5c45ae67
+[STREAM]
+codec_name=mobiclip
+codec_tag_string=MODS
+width=256
+height=192
+[/STREAM]

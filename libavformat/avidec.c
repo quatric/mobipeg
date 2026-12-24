@@ -41,6 +41,7 @@
 #include "isom.h"
 #include "riff.h"
 #include "libavcodec/bytestream.h"
+#include "libavcodec/internal.h"
 #include "libavcodec/exif.h"
 #include "libavcodec/startcode.h"
 
@@ -1600,6 +1601,16 @@ resync:
             goto resync;
         }
         ast->seek_pos= 0;
+
+        /* The DS MobiClip VfW codecs prefix each frame with its length in bits. */
+        if ((st->codecpar->codec_id == AV_CODEC_ID_VX &&
+             ff_toupper4(st->codecpar->codec_tag) == MKTAG('V','X','S','1') ||
+             st->codecpar->codec_id == AV_CODEC_ID_MOBICLIP &&
+             ff_toupper4(st->codecpar->codec_tag) == MKTAG('M','O','D','S')) &&
+            pkt->size > 4) {
+            pkt->data += 4;
+            pkt->size -= 4;
+        }
 
         if (!avi->non_interleaved && sti->nb_index_entries > 1 && avi->index_loaded > 1) {
             int64_t dts= av_rescale_q(pkt->dts, st->time_base, AV_TIME_BASE_Q);

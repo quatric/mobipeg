@@ -1,0 +1,24 @@
+07519a39d9f0481be9f058e5b223ac9b *tests/data/fate/avi-vxs1.avi
+15528 tests/data/fate/avi-vxs1.avi
+#tb 0: 1/25
+#media_type 0: video
+#codec_id 0: rawvideo
+#dimensions 0: 256x192
+#sar 0: 1/1
+0,          0,          0,        1,   147456, 0x0c776430
+0,          1,          1,        1,   147456, 0xaad79084
+0,          2,          2,        1,   147456, 0x74bc1a05
+0,          3,          3,        1,   147456, 0x8430a28d
+0,          4,          4,        1,   147456, 0x75e8fab9
+0,          5,          5,        1,   147456, 0xaf518bb4
+0,          6,          6,        1,   147456, 0x9b16e51c
+0,          7,          7,        1,   147456, 0x28230307
+0,          8,          8,        1,   147456, 0x451ffe7c
+0,          9,          9,        1,   147456, 0x9a00f3bd
+[STREAM]
+codec_name=vx
+codec_tag_string=VXS1
+width=256
+height=192
+extradata_size=4
+[/STREAM]

@@ -50,6 +50,7 @@ or Global Privacy Control, and it is skipped by browsers too old for it.
 | MOC3 `vxs1` | `.mo` | Symbian phone clips (with the `mus1` audio) | `mocvxs1`, `mocmus1` | - |
 | MOC3 `wxs1` | `.mo` | MobiClip clips of the Symbian, Windows Mobile and Palm OS players (with the `mus1` and `mus2` audio) | `mocwxs1`, `mocmus1`, `mocmus2` | - |
 | MODS | `.mods` | Nintendo DS | ✅ | ✅ |
+| MODS intermediate AVI | `.avi` | Nintendo DS: the `MODS` Video for Windows codec's AVI, the input of `AviToMobiclipDs.exe` (see `doc/mobiclip_ds_vfw_avi.md`) | ✅ (`-c:v mobiclip -mobiclip 2 -moflex 0`) | ✅ |
 | MOFLEX 2D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOFLEX 3D | `.moflex` | Nintendo 3DS | ✅ | ✅ |
 | MOHD (`VX2`) | `.avi` | MobiClip HD, the PC DirectShow codec (AVI fourcc `MOHD`; the licensed, enciphered variant is refused, see `doc/mobiclip_mohd.md`) | `mocvx2` | - |
@@ -62,6 +63,7 @@ or Global Privacy Control, and it is skipped by browsers too old for it.
 | TiVo TyStream | `.ty` / `.ty+` / `.tmf` | TiVo (Series 1 to 3) | ✅ | ✅ |
 | Topos player (2D / SBS 3D) | `.mkv` | Nintendo 3DS homebrew | ✅ | ✅ |
 | VX | `.vx` | Nintendo DS | ✅ | ✅ |
+| VXS1 intermediate AVI | `.avi` | Nintendo DS: the `VXS1` Video for Windows codec's AVI, the input of `AviToDs.exe` (see `doc/mobiclip_ds_vfw_avi.md`) | ✅ (`-c:v vx`) | ✅ |
 | Wii Photo Channel | `.avi` | Wii | ✅ | ✅ |
 
 ### Audio formats

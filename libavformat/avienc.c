@@ -25,6 +25,7 @@
 #include "internal.h"
 #include "avi.h"
 #include "avio_internal.h"
+#include "mo.h"
 #include "libavutil/attributes.h"
 #include "riff.h"
 #include "mpegts.h"
@@ -36,10 +37,12 @@
 #include "libavutil/internal.h"
 #include "libavutil/dict.h"
 #include "libavutil/avassert.h"
+#include "libavutil/intreadwrite.h"
 #include "libavutil/mem.h"
 #include "libavutil/timestamp.h"
 #include "libavutil/opt.h"
 #include "libavutil/pixdesc.h"
+#include "libavcodec/internal.h"
 #include "libavcodec/raw.h"
 
 /*
@@ -81,6 +84,11 @@ typedef struct AVIContext {
 } AVIContext;
 
 typedef struct AVIStream {
+    /* offset and latest value of the VXS1 quantizer that follows the
+     * BITMAPINFOHEADER; the encoder's rate control may settle it late */
+    int64_t vx_quantizer_offset;
+    uint32_t vx_quantizer;
+
     int64_t frames_hdr_strm;
     int64_t audio_strm_length;
     int packet_count;
@@ -100,6 +108,16 @@ typedef struct AVIStream {
 } AVIStream;
 
 static int avi_write_packet_internal(AVFormatContext *s, AVPacket *pkt);
+
+/* Video stored the way ActImagine's DS VfW codecs store it: each chunk is the
+ * 32-bit number of bits followed by the bitstream in 16-bit words. */
+static int avi_is_ds_mobiclip(const AVCodecParameters *par)
+{
+    return (par->codec_id == AV_CODEC_ID_VX &&
+            ff_toupper4(par->codec_tag) == MKTAG('V','X','S','1')) ||
+           (par->codec_id == AV_CODEC_ID_MOBICLIP &&
+            ff_toupper4(par->codec_tag) == MKTAG('M','O','D','S'));
+}
 
 static inline AVIIentry *avi_get_ientry(const AVIIndex *idx, int ent_id)
 {
@@ -457,6 +475,24 @@ static int avi_write_header(AVFormatContext *s)
                     && par->bits_per_coded_sample == 15)
                     par->bits_per_coded_sample = 16;
                 avist->pal_offset = avio_tell(pb) + 40;
+                if (avi_is_ds_mobiclip(par)) {
+                    if ((par->width | par->height) & 15) {
+                        av_log(s, AV_LOG_ERROR, "the DS MobiClip codecs need a "
+                               "width and height that are multiples of 16\n");
+                        return AVERROR(EINVAL);
+                    }
+                    /* vxs1.dll refuses any other biBitCount */
+                    par->bits_per_coded_sample = 24;
+                    if (par->codec_id == AV_CODEC_ID_VX) {
+                        if (par->extradata_size != 4) {
+                            av_log(s, AV_LOG_ERROR, "VXS1 needs the 4-byte "
+                                   "quantizer as extradata\n");
+                            return AVERROR(EINVAL);
+                        }
+                        avist->vx_quantizer_offset = avio_tell(pb) + 40;
+                        avist->vx_quantizer        = AV_RL32(par->extradata);
+                    }
+                }
                 ff_put_bmp_header(pb, par, 0, 0, avi->flipped_raw_rgb);
                 pix_fmt = avpriv_pix_fmt_find(PIX_FMT_LIST_AVI,
                                               par->bits_per_coded_sample);
@@ -765,6 +801,72 @@ static int write_skip_frames(AVFormatContext *s, int stream_index, int64_t dts)
     return 0;
 }
 
+static int avi_write_ds_mobiclip(AVFormatContext *s, AVPacket *pkt)
+{
+    const AVCodecParameters *par = s->streams[pkt->stream_index]->codecpar;
+    AVIStream *avist = s->streams[pkt->stream_index]->priv_data;
+    const uint8_t *data = pkt->data, *sd;
+    uint8_t *stripped = NULL;
+    int size = pkt->size, key = pkt->flags & AV_PKT_FLAG_KEY, padded, ret;
+    size_t sd_size;
+    AVPacket *out = NULL;
+
+    if (par->codec_id == AV_CODEC_ID_MOBICLIP) {
+        if (ff_has_annexb_startcode(data, size)) {
+            ret = ff_extract_mobiclip_payload(data, size, &stripped, &size);
+            if (ret < 0)
+                return ret;
+            data = stripped;
+        }
+        if (size < 2) {
+            ret = AVERROR_INVALIDDATA;
+            goto end;
+        }
+        /* The converters build their keyframe table from the index, so it
+         * has to list every intra frame, not only the IDR ones. */
+        key = data[1] & 0x80;
+        if (key && (data[1] & 0x40)) {
+            av_log(s, AV_LOG_ERROR, "this is the MOFLEX variant of MobiClip; "
+                   "MODS needs -mobiclip 2 -moflex 0\n");
+            ret = AVERROR(EINVAL);
+            goto end;
+        }
+    } else {
+        sd = av_packet_get_side_data(pkt, AV_PKT_DATA_NEW_EXTRADATA, &sd_size);
+        if (sd && sd_size >= 4)
+            avist->vx_quantizer = AV_RL32(sd);
+    }
+
+    if (size > INT_MAX / 8 - 8) {
+        ret = AVERROR_INVALIDDATA;
+        goto end;
+    }
+    padded = FFALIGN(size, 2);
+    out = av_packet_alloc();
+    if (!out) {
+        ret = AVERROR(ENOMEM);
+        goto end;
+    }
+    ret = av_new_packet(out, 4 + padded);
+    if (ret < 0)
+        goto end;
+    ret = av_packet_copy_props(out, pkt);
+    if (ret < 0)
+        goto end;
+    out->stream_index = pkt->stream_index;
+    out->flags        = key ? out->flags |  AV_PKT_FLAG_KEY
+                            : out->flags & ~AV_PKT_FLAG_KEY;
+    AV_WL32(out->data, padded * 8);
+    memcpy(out->data + 4, data, size);
+    memset(out->data + 4 + size, 0, padded - size);
+    ret = avi_write_packet_internal(s, out);
+
+end:
+    av_packet_free(&out);
+    av_free(stripped);
+    return ret;
+}
+
 static int avi_write_packet(AVFormatContext *s, AVPacket *pkt)
 {
     const int stream_index = pkt->stream_index;
@@ -782,6 +884,8 @@ static int avi_write_packet(AVFormatContext *s, AVPacket *pkt)
 
     if (!pkt->size)
         return avi_write_packet_internal(s, pkt); /* Passthrough */
+    if (avi_is_ds_mobiclip(par))
+        return avi_write_ds_mobiclip(s, pkt);
 
     if (par->codec_type == AVMEDIA_TYPE_VIDEO) {
         AVIStream *avist = s->streams[stream_index]->priv_data;
@@ -918,6 +1022,16 @@ static int avi_write_trailer(AVFormatContext *s)
     int res = 0;
     int i, n, nb_frames;
     int64_t file_size;
+
+    for (i = 0; i < s->nb_streams; i++) {
+        AVIStream *avist = s->streams[i]->priv_data;
+        if (avist->vx_quantizer_offset && (pb->seekable & AVIO_SEEKABLE_NORMAL)) {
+            int64_t end = avio_tell(pb);
+            avio_seek(pb, avist->vx_quantizer_offset, SEEK_SET);
+            avio_wl32(pb, avist->vx_quantizer);
+            avio_seek(pb, end, SEEK_SET);
+        }
+    }
 
     for (i = 0; i < s->nb_streams; i++) {
         AVIStream *avist = s->streams[i]->priv_data;
