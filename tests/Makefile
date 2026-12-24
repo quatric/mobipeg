@@ -164,6 +164,7 @@ endif
 include $(SRC_PATH)/$(APITESTSDIR)/Makefile
 
 include $(SRC_PATH)/tests/fate/acodec.mak
+include $(SRC_PATH)/tests/fate/mo-seek.mak
 include $(SRC_PATH)/tests/fate/vcodec.mak
 
 include $(SRC_PATH)/tests/fate/lavf-audio.mak

@@ -44,6 +44,7 @@ typedef struct MoDemuxContext {
     unsigned int frame_count;
     int *keyframes;
     int64_t next_chunk_pos;
+    int64_t data_pos;       /* first frame chunk */
     /* Multi-packet Vorbis: remaining sub-packets in current audio section */
     int vorbis_pkt_remaining;
     /* Audio-start alignment: many retail clips have leading (and interspersed)
@@ -383,11 +384,14 @@ static int mo_read_header(AVFormatContext *s)
             for (int i = 0; i < format_length / 8; ++i) {
                 uint32_t frame;
 
-                avio_skip(pb, 4);
+                int64_t offset = avio_rl32(pb);
                 frame = avio_rl32(pb);
 
                 if (frame <= mo->frame_count)
                     mo->keyframes[frame] = 1;
+                if (frame < mo->frame_count && offset >= header_length &&
+                    av_add_index_entry(vst, offset, frame, 0, 0, AVINDEX_KEYFRAME) < 0)
+                    return AVERROR(ENOMEM);
             }
             break;
         case FORMAT_HEADER_DONE:
@@ -414,6 +418,7 @@ static int mo_read_header(AVFormatContext *s)
     if (!has_read_header) {
         return AVERROR_EOF;
     }
+    mo->data_pos = avio_tell(pb);
 
     // Sniff first video packet to check if payload is H264
     if (pb->seekable & AVIO_SEEKABLE_NORMAL) {
@@ -792,6 +797,7 @@ read_video:
         if (ret < 0) {
             return ret;
         }
+        pkt->pos = chunk_pos;
 
         // Stream 0 is always video.
         pkt->stream_index = 0;
@@ -866,6 +872,94 @@ read_video:
     return ret;
 }
 
+/*
+ * Read the header of the frame chunk at pos.  Sets the position of the chunk
+ * after it and whether this one holds an intra frame, which is the first bit
+ * of the bitstream's first 16-bit word.
+ */
+static int mo_peek_chunk(AVIOContext *pb, int64_t pos, int64_t *next, int *key)
+{
+    uint32_t chunk_size, video_size;
+    int64_t ret = avio_seek(pb, pos, SEEK_SET);
+
+    if (ret < 0)
+        return ret;
+    chunk_size = avio_rl32(pb);
+    video_size = avio_rl32(pb);
+    if (avio_feof(pb) || chunk_size < 8 || video_size > chunk_size - 4)
+        return AVERROR_EOF;
+    *key  = video_size >= 2 && (avio_rl16(pb) & 0x8000);
+    *next = pos + chunk_size + 4 - ((pos + chunk_size) & 3);
+    return 0;
+}
+
+static int mo_read_seek(AVFormatContext *s, int stream_index,
+                        int64_t timestamp, int flags)
+{
+    MoDemuxContext *mo = s->priv_data;
+    AVStream *vst = s->streams[0];
+    FFStream *const sti = ffstream(vst);
+    int64_t pos = mo->data_pos, frame = 0, next;
+    int64_t found_pos = -1, found_frame = 0;
+    int backward = flags & AVSEEK_FLAG_BACKWARD;
+    int index, key, ret;
+
+    if (!(s->pb->seekable & AVIO_SEEKABLE_NORMAL) || (flags & AVSEEK_FLAG_BYTE))
+        return AVERROR(ENOSYS);
+    if (stream_index > 0)
+        timestamp = av_rescale_q(timestamp, s->streams[stream_index]->time_base,
+                                 vst->time_base);
+    timestamp = FFMAX(timestamp, 0);
+
+    /* Start at the last indexed keyframe before the target and walk the chunks
+     * from there: the KI index may be missing, or stop short of the end. */
+    index = av_index_search_timestamp(vst, timestamp, AVSEEK_FLAG_BACKWARD);
+    if (index >= 0) {
+        pos   = sti->index_entries[index].pos;
+        frame = sti->index_entries[index].timestamp;
+    }
+
+    for (; !mo->frame_count || frame < mo->frame_count; frame++, pos = next) {
+        /* backward: nothing after the target can be a better match */
+        if (backward && frame > timestamp)
+            break;
+        ret = mo_peek_chunk(s->pb, pos, &next, &key);
+        if (ret == AVERROR_EOF)
+            break;
+        if (ret < 0)
+            return ret;
+        if (!key && frame)
+            continue;
+        if (av_add_index_entry(vst, pos, frame, 0, 0, AVINDEX_KEYFRAME) < 0)
+            return AVERROR(ENOMEM);
+        found_pos   = pos;
+        found_frame = frame;
+        if (!backward && frame >= timestamp)
+            break;
+    }
+    if (found_pos < 0 || (!backward && found_frame < timestamp))
+        return AVERROR(EINVAL);
+
+    if (avio_seek(s->pb, found_pos, SEEK_SET) < 0)
+        return AVERROR(EIO);
+
+    mo->current_frame        = found_frame;
+    mo->last_video_frame     = found_frame - 1;
+    mo->handle_audio_packet  = 0;
+    mo->current_audio_track  = 0;
+    mo->vorbis_pkt_remaining = 0;
+    mo->vorbis_pts_started   = 0;
+    mo->vorbis_soff_valid    = 0;
+    /* Audio timestamps restart from the video frame's time. */
+    mo->audio_started        = 0;
+    mo->audio_sample_pos     = 0;
+    if (s->nb_streams > 1 && mo->fps_fixed)
+        mo->audio_sample_pos = found_frame * 256 *
+                               s->streams[1]->codecpar->sample_rate / mo->fps_fixed;
+    avpriv_update_cur_dts(s, vst, found_frame);
+    return 0;
+}
+
 static int mo_read_close(AVFormatContext *s)
 {
     MoDemuxContext *mo = s->priv_data;
@@ -880,8 +974,9 @@ const FFInputFormat ff_mo_demuxer = {
     .read_probe     = mo_probe,
     .read_header    = mo_read_header,
     .read_packet    = mo_read_packet,
+    .read_seek      = mo_read_seek,
     .read_close     = mo_read_close,
     .priv_data_size = sizeof(MoDemuxContext),
     .p.extensions     = "mo",
-    .p.flags          = AVFMT_GENERIC_INDEX,
+    .p.flags          = AVFMT_NOBINSEARCH | AVFMT_NOGENSEARCH,
 };
