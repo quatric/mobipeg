@@ -42,6 +42,9 @@ typedef struct MoDemuxContext {
     int last_video_frame;
     int64_t audio_sample_pos;
     unsigned int frame_count;
+    uint32_t max_chunk_size;
+    int64_t last_keyframe_pos;
+    int pcm_padded;            /* PCM chunks carry their own zero padding */
     int *keyframes;
     int64_t next_chunk_pos;
     int64_t data_pos;       /* first frame chunk */
@@ -217,8 +220,7 @@ static int mo_read_header(AVFormatContext *s)
              * audio chunks read during demuxing, not from frame count */
             /* ast->duration = mo->frame_count; */
 
-            // TODO: what is this?
-            avio_skip(pb, 4);
+            mo->max_chunk_size = avio_rl32(pb);
             break;
         case FORMAT_VIDEO:
             vst->codecpar->width  = avio_rl32(pb);
@@ -389,6 +391,8 @@ static int mo_read_header(AVFormatContext *s)
 
                 if (frame <= mo->frame_count)
                     mo->keyframes[frame] = 1;
+                if (frame && frame < mo->frame_count && offset >= header_length)
+                    mo->last_keyframe_pos = FFMAX(mo->last_keyframe_pos, offset);
                 if (frame < mo->frame_count && offset >= header_length &&
                     av_add_index_entry(vst, offset, frame, 0, 0, AVINDEX_KEYFRAME) < 0)
                     return AVERROR(ENOMEM);
@@ -419,6 +423,18 @@ static int mo_read_header(AVFormatContext *s)
         return AVERROR_EOF;
     }
     mo->data_pos = avio_tell(pb);
+
+    /* Older mobipeg wrote PCM chunks after the first with the whole length as
+     * the chunk size, then four zero bytes that are not audio.  The official
+     * layout counts 4 less, plus 1 on a keyframe, and leaves that bit out of
+     * the largest chunk: judge by a later keyframe, else by the largest. */
+    mo->pcm_padded = (mo->max_chunk_size & 3) != 0;
+    if (mo->last_keyframe_pos && (pb->seekable & AVIO_SEEKABLE_NORMAL) &&
+        avio_seek(pb, mo->last_keyframe_pos, SEEK_SET) >= 0) {
+        mo->pcm_padded = (avio_rl32(pb) & 3) != 1;
+        if (avio_seek(pb, mo->data_pos, SEEK_SET) < 0)
+            return AVERROR(EIO);
+    }
 
     // Sniff first video packet to check if payload is H264
     if (pb->seekable & AVIO_SEEKABLE_NORMAL) {
@@ -626,7 +642,8 @@ static int mo_read_packet(AVFormatContext *s, AVPacket *pkt)
                 if (ch <= 0) ch = 1;
                 block_size = ch * 40;
             }
-            if (s->streams[1]->codecpar->codec_id == AV_CODEC_ID_PCM_S16LE) {
+            if (s->streams[1]->codecpar->codec_id == AV_CODEC_ID_PCM_S16LE &&
+                !mo->pcm_padded) {
                 /* PCM runs up to the next chunk; chunk_size says 3 or 4
                  * bytes less, which is whole stereo frames. */
                 read_size = (mo->next_chunk_pos - avio_tell(pb)) / block_size * block_size;
