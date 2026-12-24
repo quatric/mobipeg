@@ -24,7 +24,9 @@
  * one word-aligned little-endian bitstream. Because both the video encoder and
  * the audio encoder already emit whole 16-bit words (byte-swapped for the
  * decoder), the muxer just concatenates their bytes and records how many
- * AFrames landed in each frame. Audio is packed one 128-sample AFrame per
+ * 128-sample periods landed in each frame (one AFrame per track each: libVX's
+ * NextFrame unpacks aframes_qty * tracks AFrames, and AviToDs.exe writes the
+ * count of periods). Audio is packed one 128-sample AFrame per
  * packet, distributed across the video frames to track sample_rate/fps.
  *
  * All packets are buffered and the file body is written in the trailer so the
@@ -196,8 +198,8 @@ static int vx_write_trailer(AVFormatContext *s)
             }
         }
         /* each audio packet is one 128-sample period holding one AFrame
-         * per channel (ch0, ch1); aframes_qty counts AFrames, not periods */
-        afr_qty = (aq_end - acursor) * FFMAX(c->nch, 1);
+         * per channel (ch0, ch1); aframes_qty counts periods, not AFrames */
+        afr_qty = aq_end - acursor;
         if (afr_qty > 0xFFFF)
             return AVERROR(EINVAL);
 
