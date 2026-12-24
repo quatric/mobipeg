@@ -370,6 +370,27 @@ for _name, _options in RETAIL.items():
     _add_decode_test(_name, _options)
 
 
+class PaddedPcmTests(unittest.TestCase):
+    """PCM .mo as mobipeg wrote it before following the official chunk sizes:
+    each chunk after the first carries four zero bytes that are not audio.
+    One file has a second keyframe to tell the layout by, one has not."""
+
+    def assert_no_padding_decoded(self, name):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = Path(directory) / "audio.raw"
+            ffmpeg("-y", "-i", SAMPLES / name, "-map", "0:a", "-f", "s16le", raw)
+            want = Path(directory) / "want.raw"
+            ffmpeg("-y", "-f", "lavfi", "-i", "sine=f=300:r=32000:d=0.4",
+                   "-ac", "2", "-f", "s16le", want)
+            self.assertEqual(raw.read_bytes(), want.read_bytes())
+
+    def test_two_keyframes(self):
+        self.assert_no_padding_decoded("legacy/mo_pcm_padded_twokey.mo")
+
+    def test_one_keyframe(self):
+        self.assert_no_padding_decoded("legacy/mo_pcm_padded_onekey.mo")
+
+
 class RetailRemuxTests(unittest.TestCase):
     """Stream-copy each retail cut through the matching muxer.
 

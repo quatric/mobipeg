@@ -47,3 +47,14 @@ Larger retail files can be tested without committing them: point
 `MOBIPEG_SAMPLES` at a directory of `.mo`/`.mods`/`.moflex` files and run
 the suite with `--update-refs` once to record their checksums in
 `../ref/external.json`.
+
+## `legacy/`
+
+Not retail cuts: synthetic files (`testsrc` and `sine`) written by mobipeg
+before its `.mo` chunk sizes followed the official layout, so that reading
+them keeps working.  PCM s16le 32 kHz stereo, Mobiclip 64x48, 0.4 s.
+
+| Fixture | What it covers |
+|---|---|
+| `mo_pcm_padded_onekey.mo` | one keyframe: the layout is told by the largest chunk size |
+| `mo_pcm_padded_twokey.mo` | two keyframes: told by the later keyframe's size |
