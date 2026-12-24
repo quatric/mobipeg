@@ -66,3 +66,10 @@ Compared against files the SDK's converter wrote (stream copied through mobipeg)
   value does not count the keyframe bit.
 * The file ends with four zero bytes.
 * mobipeg writes one audio track.  It can read multitrack files but refuses to write them.
+
+## FastAudio: DS and Wii arithmetic
+
+Both SDK libraries' decoders, run under emulation, use the same tables and filter.  They differ only when a signal
+overdrives the filter: the Wii library saturates every step to 16 bits, the DS library keeps 32 bit state and clips
+just the output.  `.mods` audio is decoded the DS way (the demuxer marks it with the codec tag `MODS`), everything
+else the Wii way.  No 3DS decoder was available, so which one `.moflex` follows is unverified.

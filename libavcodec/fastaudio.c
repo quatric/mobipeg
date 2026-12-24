@@ -42,8 +42,8 @@ typedef struct ChannelItems {
     float last;
     float history[65];      /* encoder: the input just before the sub-frame */
     /* the decoder's fixed point filter state; the rest is the encoder's */
-    int16_t lattice[8];
-    int16_t deemphasis;
+    int lattice[8];
+    int deemphasis;
 } ChannelItems;
 
 typedef struct FastAudioContext {
@@ -103,34 +103,42 @@ static av_cold int fastaudio_decode_init(AVCodecContext *avctx)
     return fastaudio_init(avctx);
 }
 
-/* Q15 product, rounded and saturated */
+/* Q15 product, rounded.  Unsigned so the DS arithmetic wraps as the ARM does. */
 static inline int fa_mulr(int a, int b)
 {
-    return av_clip_int16((a * b + 0x4000) >> 15);
+    return (int)((unsigned)a * b + 0x4000) >> 15;
 }
 
 static const int16_t *const fa_refl_tab[8] = {
     fa_refl0, fa_refl0, fa_refl2, fa_refl3, fa_refl4, fa_refl5, fa_refl6, fa_refl7,
 };
 
-/* The lattice synthesis filter and de-emphasis, in the official decoder's
- * 16-bit saturating arithmetic.  out holds the excitation on entry. */
-static void fa_filter(ChannelItems *ch, const int c[8], int16_t *out, int len)
+/* The Wii library saturates every step to 16 bits; the DS one keeps 32 bits
+ * and clips only the output.  They agree until a signal overdrives the filter. */
+static av_always_inline int fa_sat(int x, int ds)
+{
+    return ds ? x : av_clip_int16(x);
+}
+
+/* The lattice synthesis filter and de-emphasis, in the official decoders'
+ * arithmetic.  out holds the excitation on entry. */
+static av_always_inline void fa_filter(ChannelItems *ch, const int c[8],
+                                       int16_t *out, int len, int ds)
 {
     for (int n = 0; n < len; n++) {
         int x = out[n];
 
-        x = av_clip_int16(x - fa_mulr(c[7], ch->lattice[7]));
+        x = fa_sat(x - (unsigned)fa_sat(fa_mulr(c[7], ch->lattice[7]), ds), ds);
         for (int k = 6; k >= 0; k--) {
             const int d = ch->lattice[k];
 
-            x = av_clip_int16(x - fa_mulr(c[k], d));
-            ch->lattice[k + 1] = av_clip_int16(d + fa_mulr(x, c[k]));
+            x = fa_sat(x - (unsigned)fa_sat(fa_mulr(c[k], d), ds), ds);
+            ch->lattice[k + 1] = fa_sat(d + (unsigned)fa_sat(fa_mulr(x, c[k]), ds), ds);
         }
         ch->lattice[0] = x;
 
-        ch->deemphasis = av_clip_int16(((ch->deemphasis * 0x6e14 + 0x4000) >> 15) + x);
-        out[n] = av_clip_int16(ch->deemphasis * 2);
+        ch->deemphasis = fa_sat(fa_mulr(ch->deemphasis, 0x6e14) + (unsigned)x, ds);
+        out[n] = av_clip_int16(ch->deemphasis * 2U);
     }
 }
 
@@ -194,7 +202,7 @@ static int fastaudio_decode(AVCodecContext *avctx, AVFrame *frame,
                 c[5] = fa_refl5[index5 & 15];
             }
 
-            fa_filter(ch, c, out, 256);
+            fa_filter(ch, c, out, 256, avctx->codec_tag == MKTAG('M','O','D','S'));
         }
     }
 
@@ -497,7 +505,7 @@ static double fa_error(const ChannelItems *ch, const int c[8], int gain, int pad
 
     for (int j = 0; j < FA_PULSES; j++)
         out[pad + 3 * j] = fa_pulse[gain][levels[j]];
-    fa_filter(&trial, c, out, FA_GROUP);
+    fa_filter(&trial, c, out, FA_GROUP, 0);
     for (int i = 0; i < FA_GROUP; i++) {
         const double d = out[i] / 32768.f - in[i];
         err += d * d;
@@ -536,7 +544,7 @@ static void fa_commit(ChannelItems *ch, const int idx[8], int *gain, int pad,
 
     for (int j = 0; j < FA_PULSES; j++)
         out[pad + 3 * j] = fa_pulse[*gain][levels[j]];
-    fa_filter(ch, c, out, FA_GROUP);
+    fa_filter(ch, c, out, FA_GROUP, 0);
 
     for (int i = 0; i < 8; i++)
         ch->f[i] = ch->lattice[7 - i] / 32768.f;
