@@ -34,7 +34,9 @@
           ignoreErrors: [
             'ResizeObserver loop limit exceeded',
             'ResizeObserver loop completed with undelivered notifications',
-            'Non-Error promise rejection captured'
+            'Non-Error promise rejection captured',
+            // the picked file was moved, changed or became unreadable after it was chosen
+            'NotReadableError'
           ]
         });
         window.Sentry.setTag('cross_origin_isolated', String(!!window.crossOriginIsolated));

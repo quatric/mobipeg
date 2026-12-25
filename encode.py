@@ -204,6 +204,8 @@ DEFAULT_OUTDIR = os.environ.get("OUTDIR", ".")
 def report_outputs(*paths):
     """Show completed files without requiring a platform-specific utility."""
     for path in paths:
+        if not os.path.isfile(path):
+            sys.exit(f"error: {path} was not written. On Windows, try a shorter path outside OneDrive.")
         print(f"{path} ({os.path.getsize(path):,} bytes)")
 
 
@@ -1272,7 +1274,7 @@ def encode_gba_vx(parsed, extra_args):
         if stream:
             cmd += ["-select_streams", stream]
         cmd += ["-show_entries", entries[0], "-of", "default=nw=1:nk=1", inp]
-        return subprocess.run(cmd, capture_output=True, text=True).stdout.split()
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.split()
 
     try:
         duration = float(probe("format=duration")[0])
@@ -1323,7 +1325,7 @@ def encode_gba_vx(parsed, extra_args):
         cmd += extra_args
         cmd += ["-f", "gba_vx", "-base_rom", rom, "-resource", str(mv["index"]), out]
         print(f">> movie {mv['index']} ({w}x{h}): {frames} frames, quantizer {quant}")
-        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if p.returncode == 0:
             break
         if "only has room" in p.stderr and quant < 100:
@@ -1403,7 +1405,7 @@ def encode_caimans22(parsed, extra_args):
         duration = float(subprocess.run(
             [FFPROBE, "-v", "error", "-show_entries", "format=duration",
              "-of", "default=nw=1:nk=1", inp],
-            capture_output=True, text=True).stdout.split()[0])
+            capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.split()[0])
     except (IndexError, ValueError):
         print(f"error: cannot read the duration of {inp}")
         sys.exit(2)
@@ -1417,7 +1419,7 @@ def encode_caimans22(parsed, extra_args):
         sys.exit(2)
     has_audio = bool(subprocess.run(
         [FFPROBE, "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
-         "-of", "default=nw=1:nk=1", inp], capture_output=True, text=True).stdout.split())
+         "-of", "default=nw=1:nk=1", inp], capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.split())
     samples = frames * (CAIMANS22_RATE // CAIMANS22_FPS)
 
     if parsed.scale:
@@ -1447,7 +1449,7 @@ def encode_caimans22(parsed, extra_args):
         cmd += extra_args
         cmd += ["-f", "caimans22", "-base_rom", rom, out]
         print(f">> {frames} frames, lambda {lam:g}")
-        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if p.returncode == 0:
             break
         if "only has room" in p.stderr and lam < 1e5:
@@ -1580,6 +1582,7 @@ def main():
         "--fps",
         dest="fps",
         default="",
+        type=lambda v: v.strip().replace(",", "."),  # "29,97" in decimal-comma locales
         help="Force this video frame rate (all formats). Accepts a decimal (e.g. 15) or an exact fraction (e.g. 60000/1001). Empty = keep source (.mo defaults to 30000/1001). The frame rate must usually match the clip you're replacing or the video plays too slow/fast.",
     )
     parser.add_argument(
