@@ -80,6 +80,8 @@ DIST="$SRC/web/dist"
 rm -rf "$DIST"
 mkdir -p "$DIST/py"
 cp "$SRC"/web/site/* "$DIST/"
+# a page per format in README.md, for people searching for one; writes sitemap.xml
+python3 "$SRC/web/formats.py" "$DIST"
 cp ffmpeg_g.js ffmpeg_g.wasm ffprobe_g.js ffprobe_g.wasm "$DIST/"
 cp "$BUILD/vidinjector/VidInjector9002-CLI.js" "$BUILD/vidinjector/VidInjector9002-CLI.wasm" "$DIST/"
 # Both tools run from tool.js, so their pthread workers must load their own
