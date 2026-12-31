@@ -6,6 +6,7 @@ import subprocess
 import glob
 import json
 import argparse
+import errno
 import math
 import shlex
 import shutil
@@ -1516,6 +1517,16 @@ def super_moflex_opts(parsed, start_idx):
 
 
 def main():
+    try:
+        _run()
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            raise
+        where = f" ({e.filename})" if e.filename else ""
+        sys.exit(f"error: the disk is full{where}. Free some space and try again.")
+
+
+def _run():
     parser = argparse.ArgumentParser(
         description="Encode video/audio for Nintendo formats."
     )
